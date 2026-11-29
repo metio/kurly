@@ -844,6 +844,12 @@
     source: 'https://github.com/Part-DB/Part-DB-symfony',
     homepage: 'https://github.com/Part-DB/Part-DB-symfony',
   },
+  pasejo: {
+    license: '0BSD',
+    title: 'pasejo-bridge',
+    source: 'https://github.com/metio/pasejo',
+    homepage: 'https://github.com/metio/pasejo',
+  },
   passwordpusher: {
     license: 'Apache-2.0',
     title: 'PasswordPusher',

@@ -305,6 +305,7 @@
     'paisa',
     'paperless-ngx',
     'part-db',
+    'pasejo',
     'passwordpusher',
     'pdfding',
     'peertube',

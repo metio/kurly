@@ -105,6 +105,8 @@ local stageImports = {
   'tik/backend': import 'github.com/metio/kurly/workloads/tik/backend.libsonnet',
   'forgejo/server': import 'github.com/metio/kurly/workloads/forgejo/server.libsonnet',
   'vaultwarden/server': import 'github.com/metio/kurly/workloads/vaultwarden/server.libsonnet',
+  'pasejo/server': import 'github.com/metio/kurly/workloads/pasejo/server.libsonnet',
+  'pasejo/bridge': import 'github.com/metio/kurly/workloads/pasejo/bridge.libsonnet',
   'netbox/server': import 'github.com/metio/kurly/workloads/netbox/server.libsonnet',
   'netbox/worker': import 'github.com/metio/kurly/workloads/netbox/worker.libsonnet',
   'mailu/front': import 'github.com/metio/kurly/workloads/mailu/front.libsonnet',
@@ -1920,10 +1922,12 @@ local workloadEntries =
   // BY DEFAULT and declares no keys leaves a consumer no way to know what to put
   // in it, so those are enumerated here rather than left to be rediscovered.
   //
-  // The nine below are deliberate: each mounts a CONFIGURATION DOCUMENT that no
+  // The eleven below are deliberate: each mounts a CONFIGURATION DOCUMENT that no
   // generator can mint — a Thanos objstore.yml naming a bucket and its
   // credentials, a Dex config with its connectors, an application signing key
-  // whose format the application defines. Inventing a `generate: document` for
+  // whose format the application defines (pasejo's server master key is
+  // unpadded base64url, which the padded base64url generator does not produce,
+  // and its bridge's device keys come from `pasejo-bridge keygen`). Inventing a `generate: document` for
   // them would hand a portal a job it cannot do while telling it the job was
   // done. The derived `secrets` field is what says a Secret is needed at all.
   //
@@ -1948,6 +1952,8 @@ local workloadEntries =
       'forgejo/server',
       'lemmy/backend',
       'misskey/server',
+      'pasejo/bridge',
+      'pasejo/server',
       'thanos/compact',
       'thanos/receive',
       'thanos/store',

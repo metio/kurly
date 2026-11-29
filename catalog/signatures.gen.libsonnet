@@ -196,6 +196,8 @@
   'pairdrop/server': { digest: 'sha256:c4b30977264a76e335740089e693a52a0d0d616330dec7f93c7b96beef7b4a02', signed: false },
   'paisa/server': { digest: 'sha256:80fdaf6ba5b4c9e1a0bf49d07d7fec6664198acb63f12f9f7f7f236222851137', signed: false },
   'paperless-ngx/server': { digest: 'sha256:6c86cad803970ea782683a8e80e7403444c5bf3cf70de63b4d3c8e87500db92f', signed: false },
+  'pasejo/bridge': { digest: 'sha256:f3bb85913324674f07482590bebf215aa23df20d644b02805a67b785795014b3', signed: true, identity: 'https://github.com/metio/pasejo/.github/workflows/release.yml@refs/heads/main', issuer: 'https://token.actions.githubusercontent.com', sourceRepository: 'https://github.com/metio/pasejo' },
+  'pasejo/server': { digest: 'sha256:59d5b9bdff5210f9a83718cce3d8e1956cc00d0bec383c997dc602993d8a9056', signed: true, identity: 'https://github.com/metio/pasejo/.github/workflows/release.yml@refs/heads/main', issuer: 'https://token.actions.githubusercontent.com', sourceRepository: 'https://github.com/metio/pasejo' },
   'passwordpusher/server': { digest: 'sha256:35138dd53d5537e26be6cd2673b5e45104cc763316a60a19a71c556c414e00fa', signed: false },
   'peertube/server': { digest: 'sha256:078044d9f7b69b03d88f5b582a75596534cea7d6cc2133870a905b4b38f03ef5', signed: false },
   'pgadmin/server': { digest: 'sha256:40fa840c5bb7c8463957f1255b01283732c2d8c9396a956d180f8e6c296753b3', signed: false },
