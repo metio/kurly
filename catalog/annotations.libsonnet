@@ -87,6 +87,12 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       d.arg('secretName', d.T.string, required=true, example='mailu'),
       d.arg('prefix', d.T.string),
     ]) + { kinds: allKinds, group: 'container' },
+    envSecretKey: d.fn("An environment variable read from ONE key of an EXISTING Secret (env valueFrom secretKeyRef), for an application whose variable name the Secret's keys do not match — envFrom names each variable after its key. kurly mints no Secret. Composable several times.", [
+      d.arg('name', d.T.string, required=true, example='PGPASSWORD'),
+      d.arg('secretName', d.T.string, required=true, example='orders-db-app'),
+      d.arg('key', d.T.string, required=true, example='password'),
+      d.arg('optional', d.T.bool, default=false),
+    ]) + { kinds: allKinds, group: 'container' },
     envFromConfigMap: d.fn('Pull every key of an EXISTING ConfigMap into the environment (envFrom configMapRef). An optional prefix is prepended to each variable name.', [
       d.arg('configMapName', d.T.string, required=true, example='app-config'),
       d.arg('prefix', d.T.string),
@@ -211,6 +217,12 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       d.arg('readOnly', d.T.bool, default=true),
       d.arg('optional', d.T.bool, default=false),
       d.arg('defaultMode', d.T.int),
+    ]) + { kinds: allKinds, group: 'storage' },
+    serviceAccountToken: d.fn("Mounts a token for the pod's own ServiceAccount, issued for one audience, as the file mountPath/path — how a workload proves its identity to a service outside the apiserver without a long-lived credential. The kubelet rotates it before it expires; the apiserver refuses an expiry below 600 seconds.", [
+      d.arg('mountPath', d.T.path, required=true, example='/var/run/secrets/pasejo'),
+      d.arg('audience', d.T.string, required=true, example='pasejo-server'),
+      d.arg('expirationSeconds', d.T.int, default=3600),
+      d.arg('path', d.T.string, default='token'),
     ]) + { kinds: allKinds, group: 'storage' },
     scratch: d.fn('A writable emptyDir — the escape valve a read-only root filesystem needs for /tmp and the like.', [
       d.arg('mountPath', d.T.path, required=true, example='/tmp'),
