@@ -322,6 +322,8 @@
   'paisa/server': { digest: 'sha256:80fdaf6ba5b4c9e1a0bf49d07d7fec6664198acb63f12f9f7f7f236222851137', architectures: ['amd64', 'arm64'] },
   'paperless-ngx/server': { digest: 'sha256:6c86cad803970ea782683a8e80e7403444c5bf3cf70de63b4d3c8e87500db92f', architectures: ['amd64', 'arm64'] },
   'part-db/server': { digest: 'sha256:5c3264106425d43790d22e7959c2749ad06e9dcdf014e8176ebdb2cb903e94e4', architectures: ['amd64', 'arm', 'arm64'] },
+  'pasejo/bridge': { digest: 'sha256:f3bb85913324674f07482590bebf215aa23df20d644b02805a67b785795014b3', architectures: ['amd64', 'arm64'] },
+  'pasejo/server': { digest: 'sha256:59d5b9bdff5210f9a83718cce3d8e1956cc00d0bec383c997dc602993d8a9056', architectures: ['amd64', 'arm64'] },
   'passwordpusher/server': { digest: 'sha256:35138dd53d5537e26be6cd2673b5e45104cc763316a60a19a71c556c414e00fa', architectures: ['amd64'] },
   'pdfding/server': { digest: 'sha256:88d509978b66eb2cd7371150f7b0ce035bd43b7c519591c437b51220da948529', architectures: ['amd64', 'arm64'] },
   'peertube/server': { digest: 'sha256:078044d9f7b69b03d88f5b582a75596534cea7d6cc2133870a905b4b38f03ef5', architectures: ['amd64', 'arm64'] },

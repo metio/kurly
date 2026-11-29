@@ -44,6 +44,7 @@
   // Oracle is supported too, but only under Nextcloud Enterprise, so it is not a
   // thing this catalogue's consumers can route to.
   nextcloud: { supports: ['mysql', 'postgresql'], source: 'https://docs.nextcloud.com/server/latest/admin_manual/configuration_database/linux_database_configuration.html' },
+  pasejo: { supports: ['sqlite', 'postgresql'], source: 'https://github.com/metio/pasejo/blob/main/docs/guides/how-to-run-pasejo-server.md' },
   piwigo: { supports: ['mysql'], source: 'https://piwigo.org/guides/install/requirements' },
   prestashop: { supports: ['mysql'], source: 'https://devdocs.prestashop-project.org/9/basics/installation/' },
   rundeck: { supports: ['mysql', 'postgresql', 'mssql', 'oracle', 'h2'], source: 'https://docs.rundeck.com/docs/administration/configuration/database/' },

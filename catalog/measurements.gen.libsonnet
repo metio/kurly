@@ -321,6 +321,7 @@
   'paisa/server': { digest: 'sha256:80fdaf6ba5b4c9e1a0bf49d07d7fec6664198acb63f12f9f7f7f236222851137', secondsToReady: 17, peakStartupBytes: 25501696, steadyBytes: 25145344 },
   'paperless-ngx/server': { digest: 'sha256:6c86cad803970ea782683a8e80e7403444c5bf3cf70de63b4d3c8e87500db92f', secondsToReady: 141, peakStartupBytes: 467595264, steadyBytes: 629280768 },
   'part-db/server': { digest: 'sha256:5c3264106425d43790d22e7959c2749ad06e9dcdf014e8176ebdb2cb903e94e4', secondsToReady: 76, peakStartupBytes: 67690496, steadyBytes: 67969024 },
+  'pasejo/server': { digest: 'sha256:59d5b9bdff5210f9a83718cce3d8e1956cc00d0bec383c997dc602993d8a9056', secondsToReady: 9, peakStartupBytes: 4816896, steadyBytes: 3850240 },
   'passwordpusher/server': { digest: 'sha256:1cb29ca9badcd5cacd77aee62c3530d5691a3e84fdd3824a1b1a75d56ef9f00c', secondsToReady: 41, peakStartupBytes: 469270528, steadyBytes: 470994944 },
   'pdfding/server': { digest: 'sha256:88d509978b66eb2cd7371150f7b0ce035bd43b7c519591c437b51220da948529', secondsToReady: 20, peakStartupBytes: 121901056, steadyBytes: 202235904 },
   'peertube/server': { digest: 'sha256:8c8086e68159b4578d566e08b4b1d6506afaffed756d8b07455824d4eab66d0d', secondsToReady: 91, peakStartupBytes: 347676672, steadyBytes: 311541760 },

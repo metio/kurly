@@ -773,6 +773,11 @@
     license: 'GPL-3.0',
     name: 'paperless-ngx',
   },
+  pasejo: {
+    license: '0BSD',
+    name: 'pasejo',
+    homepage: 'https://pasejo.org/',
+  },
   passwordpusher: {
     homepage: 'https://docs.pwpush.com',
     license: 'Apache-2.0',
