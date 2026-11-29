@@ -50,6 +50,14 @@
   // tells its peers to connect to a hostname that does not exist. Composable
   // several times; each call appends.
   envField(name, fieldPath):: { config+:: { envFields+: [{ name: name, fieldPath: fieldPath }] } },
+  // An environment variable read from ONE key of an EXISTING Secret. envFrom
+  // names each variable after its key, so a Secret written by somebody else (the
+  // `<cluster>-app` Secret CloudNativePG mints holds `username` and `password`)
+  // cannot feed an application that reads PGPASSWORD. kurly mints no Secret.
+  // Composable several times; each call appends.
+  envSecretKey(name, secretName, key, optional=false):: {
+    config+:: { envSecretKeys+: [{ name: name, secretName: secretName, key: key, optional: optional }] },
+  },
   // Pull every key of a Secret into the container environment as env vars — for
   // apps that read their configuration, secrets included, from the environment
   // (envFrom secretRef) rather than files. kurly mints no Secret; the consumer
@@ -294,6 +302,25 @@
         optional: optional,
         defaultMode: defaultMode,
         subPath: subPath,
+      }],
+    },
+  },
+  // Mounts a token for the pod's own ServiceAccount, issued for `audience`, as
+  // the file mountPath/path. It is how a workload proves its identity to a
+  // service outside the apiserver (a secrets server, a cloud's workload
+  // identity) without a long-lived credential: the kubelet rotates the file
+  // before expirationSeconds pass, and a token minted for that audience is
+  // worthless against the apiserver. It leaves automountServiceAccountToken
+  // alone, so a workload holding no RBAC still carries no apiserver token. The
+  // apiserver refuses an expiry below ten minutes, so the render does too.
+  serviceAccountToken(mountPath, audience, expirationSeconds=3600, path='token'):: {
+    assert expirationSeconds >= 600 : 'serviceAccountToken: expirationSeconds must be at least 600 — the apiserver refuses a shorter projected token',
+    config+:: {
+      serviceAccountTokens+: [{
+        mountPath: mountPath,
+        audience: audience,
+        expirationSeconds: expirationSeconds,
+        path: path,
       }],
     },
   },

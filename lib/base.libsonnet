@@ -377,6 +377,10 @@ local exclusionConflicts(exclusive) = [
       // name, namespace or node, and the only way a StatefulSet member can
       // advertise the address its peers reach it at.
       envFields: [],  // [ { name, fieldPath }, … ]
+      // Environment variables whose value is ONE key of an existing Secret, for
+      // an application that reads a credential from a fixed variable name the
+      // Secret's own keys do not match (envFrom would need them to).
+      envSecretKeys: [],  // [ { name, secretName, key, optional }, … ]
       // envFrom sources — Secret/ConfigMap references whose keys become container
       // environment variables, for apps that read their configuration (secrets
       // included) from the environment rather than files or explicit env().
@@ -460,6 +464,7 @@ local exclusionConflicts(exclusive) = [
       stores: [],  // [{ mountPath, size, accessModes, storageClass, selector, annotations }] — one PVC each
       configFiles: null,  // { mountPath, files, subPath }
       secretMounts: [],  // [{ secretName, mountPath, readOnly, optional, defaultMode, subPath }]
+      serviceAccountTokens: [],  // [{ mountPath, audience, expirationSeconds, path }]
       scratch: [],  // [{ mountPath, sizeLimit }]
       // Deployment update strategy ('Recreate' for a single-writer workload on
       // a ReadWriteOnce store, where a rolling update would deadlock on the
@@ -658,6 +663,7 @@ local exclusionConflicts(exclusive) = [
           for m in cfg.secretMounts
         ]
         + [{ name: volumeName(s.mountPath), mountPath: s.mountPath } for s in cfg.scratch]
+        + [{ name: volumeName(t.mountPath), mountPath: t.mountPath, readOnly: true } for t in cfg.serviceAccountTokens]
         + [
           std.prune({
             name: volumeName(h.mountPath),
@@ -686,6 +692,20 @@ local exclusionConflicts(exclusive) = [
         + [
           { name: volumeName(s.mountPath), emptyDir: (if s.sizeLimit == null then {} else { sizeLimit: s.sizeLimit }) }
           for s in cfg.scratch
+        ]
+        + [
+          // The kubelet requests this token for the pod's own ServiceAccount and
+          // rotates it before it expires, independently of
+          // automountServiceAccountToken, which governs only the apiserver token.
+          {
+            name: volumeName(t.mountPath),
+            projected: { sources: [{ serviceAccountToken: {
+              audience: t.audience,
+              expirationSeconds: t.expirationSeconds,
+              path: t.path,
+            } }] },
+          }
+          for t in cfg.serviceAccountTokens
         ]
         + [
           // `type` is not decoration: without it the kubelet creates whatever is
@@ -1079,6 +1099,17 @@ local exclusionConflicts(exclusive) = [
         else k.core.v1.container.withEnvMixin([
           { name: f.name, valueFrom: { fieldRef: { fieldPath: f.fieldPath } } }
           for f in cfg.envFields
+        ])
+      )
+      + (
+        if cfg.envSecretKeys == []
+        then {}
+        else k.core.v1.container.withEnvMixin([
+          {
+            name: e.name,
+            valueFrom: { secretKeyRef: { name: e.secretName, key: e.key } + (if e.optional then { optional: true } else {}) },
+          }
+          for e in cfg.envSecretKeys
         ])
       )
       + (if cfg.envFrom == [] then {} else { envFrom: cfg.envFrom })

@@ -491,6 +491,35 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
       { name: 'POD_NAME', valueFrom: { fieldRef: { fieldPath: 'metadata.name' } } },
     ]
   ),
+  // envSecretKey reads one key of a Secret under a variable name of the
+  // workload's choosing, after the literal and metadata variables.
+  env_secret_key_reads_one_key_under_its_own_name: std.assertEqual(
+    containerOf(
+      kurly.worker('w', 'img:1')
+      + kurly.envSecretKey('PGPASSWORD', 'db-app', 'password')
+      + kurly.envSecretKey('PGUSER', 'db-app', 'username', optional=true)
+      + kurly.env({ PLAIN: 'value' })
+    ).env,
+    [
+      { name: 'PLAIN', value: 'value' },
+      { name: 'PGPASSWORD', valueFrom: { secretKeyRef: { name: 'db-app', key: 'password' } } },
+      { name: 'PGUSER', valueFrom: { secretKeyRef: { name: 'db-app', key: 'username', optional: true } } },
+    ]
+  ),
+  // serviceAccountToken projects an audience-bound token as a read-only file
+  // and leaves the apiserver token unmounted on a workload holding no RBAC.
+  service_account_token_projects_an_audience_bound_file: std.assertEqual(
+    local app = kurly.worker('w', 'img:1') + kurly.serviceAccountToken('/var/run/secrets/pasejo', 'pasejo-server');
+    [podOf(app).automountServiceAccountToken, podOf(app).volumes, containerOf(app).volumeMounts],
+    [
+      false,
+      [{
+        name: 'var-run-secrets-pasejo',
+        projected: { sources: [{ serviceAccountToken: { audience: 'pasejo-server', expirationSeconds: 3600, path: 'token' } }] },
+      }],
+      [{ name: 'var-run-secrets-pasejo', mountPath: '/var/run/secrets/pasejo', readOnly: true }],
+    ]
+  ),
   // clusterRbac mints a ClusterRole and ClusterRoleBinding NAMED for the workload
   // and its namespace, because cluster-scoped names are global: two tenants
   // deploying the same workload must not share one object.
