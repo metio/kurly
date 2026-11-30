@@ -4,9 +4,9 @@
 
 # e2e for the pasejo workload. The server boots against the throwaway PostgreSQL,
 # reading the user and password from the `pasejo-db-app` Secret kurly::postgres
-# publishes in place of CloudNativePG's, and a master key minted here: the server
-# wants 32 bytes as UNPADDED base64url, which no catalogue generator produces.
-# The throwaway database serves plaintext, so the boot asks for sslmode=disable.
+# publishes in place of CloudNativePG's, and the master key hack/smoke/prereq/
+# pasejo.sh mints. The throwaway database serves plaintext, so the boot asks for
+# sslmode=disable, with the same parameters extra.json hands the deep check.
 #
 # The bridge cannot become Ready in a smoke: it answers /readyz only once an
 # organization admin has approved its device on a running server, which takes an
@@ -23,10 +23,7 @@ kurly::namespace "$ns"
 
 kurly::postgres "$ns" pasejo-db-rw pasejo pasejo
 
-master_key="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
-kubectl --namespace="$ns" create secret generic pasejo-server \
-  --from-literal=master-key="$master_key" \
-  --dry-run=client --output=yaml | kubectl apply --filename=-
+kurly::prereq pasejo "$ns"
 
 kurly::boot workloads/pasejo/server.libsonnet "$ns" "" \
   "publicUrl='http://pasejo-server:8080', dbSslMode='disable'"
