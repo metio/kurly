@@ -36,11 +36,11 @@
 //       the operator's manifest pulls gcr.io/kubebuilder/kube-rbac-proxy:v0.15.0,
 //       which no longer exists in that registry.
 {
-  'alertmanager/server': { pods: 1, violates: ['disallow-default-serviceaccount', 'require-non-root-groups', 'require-probes', 'require-run-as-non-root-user', 'restrict-sa-automount-sa-token'] },
-  'cnpg-cluster/cluster': { pods: 1, violates: ['require-non-root-groups', 'require-probes', 'require-request-limits', 'require-run-as-non-root-user', 'restrict-sa-automount-sa-token'] },
-  'k8up/restore': { pods: 1, violates: ['disallow-default-serviceaccount', 'disallow-privilege-escalation', 'disallow-unwanted-capabilities', 'require-probes', 'require-request-limits', 'require-ro-rootfs', 'require-run-as-nonroot', 'restrict-sa-automount-sa-token'] },
+  'alertmanager/server': { pods: 1, violates: [] },
+  'cnpg-cluster/cluster': { pods: 1, violates: [] },
+  'k8up/restore': { pods: 1, violates: [] },
   'loki/server': { pods: 8, violates: ['disallow-default-serviceaccount', 'disallow-privilege-escalation', 'disallow-unwanted-capabilities', 'require-non-root-groups', 'require-probes', 'require-request-limits', 'require-ro-rootfs', 'require-run-as-nonroot', 'require-run-as-non-root-user', 'restrict-sa-automount-sa-token'] },
-  'mysql-cluster/cluster': { pods: 3, violates: ['require-non-root-groups', 'require-probes', 'require-request-limits', 'require-run-as-non-root-user', 'require-run-as-nonroot', 'restrict-image-registries', 'restrict-sa-automount-sa-token'] },
+  'mysql-cluster/cluster': { pods: 3, violates: [] },
   'prometheus/server': { pods: 1, violates: ['require-non-root-groups', 'require-probes', 'require-run-as-non-root-user', 'restrict-sa-automount-sa-token'] },
-  'thanos/ruler': { pods: 1, violates: ['disallow-default-serviceaccount', 'require-non-root-groups', 'require-probes', 'require-request-limits', 'require-run-as-non-root-user', 'restrict-sa-automount-sa-token'] },
+  'thanos/ruler': { pods: 1, violates: [] },
 }
