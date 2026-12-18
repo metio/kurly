@@ -76,6 +76,54 @@ for (const w of cases) {
   }
   console.log(`rendered ${w.id} (${w.stages.length} stage(s))`);
 }
+
+// Two stages of one workload can share a default object name (valkey's cache
+// and instance both default to `valkey`); their snippets must still be
+// distinct objects, or the second apply overwrites the first and one stage's
+// source is deployed twice.
+for (const w of parsed.workloads.filter((x) => x.stages.length > 1)) {
+  const app = factory();
+  app.init();
+  app.select(w, w.stages[0]);
+  const names = [...app.jaas.matchAll(/^kind: JsonnetSnippet\nmetadata: \{ name: ([^,]+),/gm)].map((m) => m[1]);
+  if (new Set(names).size !== names.length) {
+    console.error(`${w.id}: JsonnetSnippet names collide: ${names.join(', ')}`);
+    process.exit(1);
+  }
+}
+console.log('every multi-stage workload names its snippets distinctly');
+
+// A hard-coded `name` renames the controller, so the ready check has to name
+// it too, or the StageSet never sees the stage ready and rolls it back.
+{
+  const w = pick('tik');
+  const st = w.stages.find((x) => (x.args || []).some((a) => a.name === 'name'));
+  const app = factory();
+  app.init();
+  app.select(w, st);
+  app.workloadArgs.name.mode = 'value';
+  app.workloadArgs.name.value = 'mytik';
+  if (!/kind: (Deployment|StatefulSet|DaemonSet|CronJob)\n\s+name: mytik$/m.test(app.jaas)) {
+    console.error('tik: the readyCheck ignores the hard-coded name');
+    process.exit(1);
+  }
+  console.log('a hard-coded name reaches the readyCheck');
+}
+
+// A pass-through int parameter has to arrive as a number: the JaaS wiring and
+// the snippet are written out here and rendered below with the TLA bound the
+// way JaaS binds it.
+{
+  const w = pick('accent');
+  const st = w.stages.find((x) => (x.args || []).some((a) => a.name === 'replicas' && a.type === 'int'));
+  const app = factory();
+  app.init();
+  app.select(w, st);
+  app.workloadArgs.replicas.mode = 'tla';
+  fs.writeFileSync(`${outDir}/tla-int.jsonnet`, app.snippet);
+  fs.writeFileSync(`${outDir}/tla-int.yaml`, app.jaas);
+  fs.writeFileSync(`${outDir}/tla-int.stage`, st.id);
+}
 JS
 
 echo "== assembler: the snippets parse as Jsonnet =="
@@ -91,6 +139,23 @@ for file in "$work"/*.jsonnet; do
   }
   echo "ok: ${file##*/} parses"
 done
+
+echo "== assembler: a pass-through int TLA renders =="
+# The snippet imports kurly by its canonical path, which a jpath entry pointing
+# at this checkout serves, the way JaaS serves the library image.
+[ -d vendor ] || jb install >/dev/null
+mkdir -p "$work/jpath/github.com/metio"
+ln -s "$PWD" "$work/jpath/github.com/metio/kurly"
+stage="$(cat "$work/tla-int.stage")"
+tla="$(yq -o=json 'select(.kind == "JsonnetSnippet" and .metadata.name == "accent-'"$stage"'") | .spec.tlas[] | select(.name == "replicas")' "$work/tla-int.yaml")"
+value="$(jq -r .value <<<"$tla")"
+if [ "$(jq -r '.code // false' <<<"$tla")" = true ]; then bind=(--tla-code "replicas=$value"); else bind=(--tla-str "replicas=$value"); fi
+jsonnet -J "$work/jpath" -J vendor "${bind[@]}" "$work/tla-int.jsonnet" |
+  jq -e '[.items[] | select(.kind == "Deployment") | .spec.replicas | numbers] | length == 1' >/dev/null || {
+  echo "::error::the replicas TLA the assembler emits does not render as a number"; exit 1;
+}
+rm "$work/tla-int.jsonnet"
+echo "ok: replicas binds as a number"
 
 echo "== assembler: the JaaS wiring parses as YAML =="
 for file in "$work"/*.yaml; do
