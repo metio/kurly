@@ -136,6 +136,7 @@ function(
     ],
     env: [nodeIp],
     volumeMounts: [{ name: 'containerd-config', mountPath: containerdRegistryConfigPath }],
+    resources: resources,
   };
 
   local registryContainer = {

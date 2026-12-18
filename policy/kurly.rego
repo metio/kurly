@@ -12,10 +12,25 @@ package main
 
 import rego.v1
 
-# The pod-bearing kinds and where their containers live.
-containers(obj) := obj.spec.template.spec.containers if obj.kind in {"Deployment", "DaemonSet", "StatefulSet", "Job"}
+# The pod-bearing kinds and where their pod spec lives.
+pod_spec(obj) := obj.spec.template.spec if obj.kind in {"Deployment", "DaemonSet", "StatefulSet", "Job"}
 
-containers(obj) := obj.spec.jobTemplate.spec.template.spec.containers if obj.kind == "CronJob"
+pod_spec(obj) := obj.spec.jobTemplate.spec.template.spec if obj.kind == "CronJob"
+
+# Every container the pod pulls an image for: init and ephemeral containers
+# are pulled and run like the regular ones, so the image and memory rules
+# judge them too.
+containers(obj) := [c |
+	spec := pod_spec(obj)
+	some field in ["initContainers", "containers", "ephemeralContainers"]
+	some c in object.get(spec, field, [])
+]
+
+# A reference is pinned by a digest, or by a tag: a colon in its last path
+# segment. A colon before the last slash is a registry port, not a tag.
+pinned(image) if contains(image, "@")
+
+pinned(image) if regex.match(`:[^/]+$`, image)
 
 # The kinds kurly stamps with its managed-by label.
 managed := {"Deployment", "Service", "CronJob", "DaemonSet", "Ingress", "PersistentVolumeClaim", "ConfigMap", "HTTPRoute", "Gateway", "ListenerSet", "NetworkPolicy", "GlobalNetworkPolicy", "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy", "LimitRange", "ResourceQuota", "PriorityClass"}
@@ -38,8 +53,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some container in containers(input)
-	not contains(container.image, ":")
-	not contains(container.image, "@")
+	not pinned(container.image)
 	msg := sprintf("container %q image %q is untagged — pin a specific tag or digest", [container.name, container.image])
 }
 
