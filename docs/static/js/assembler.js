@@ -170,11 +170,35 @@ document.addEventListener('alpine:init', () => {
       return /^[0-9]/.test(safe) ? `_${safe}` : safe;
     },
 
-    // The name a stage's objects carry — its `name` parameter's default, which is
-    // what a ready check has to look for.
+    // The name a stage's objects carry, which is what a ready check has to look
+    // for: the value the visitor hard-coded for the configured stage, otherwise
+    // the `name` parameter's default.
     stageName(w, s) {
       const arg = (s.args || []).find((a) => a.name === 'name');
+      const configured = this.selected && this.selected.stage === s;
+      const b = configured ? this.workloadArgs.name : null;
+      if (b && b.mode === 'value' && String(b.value) !== '') return String(b.value);
       return arg && arg.default != null ? String(arg.default) : `${w.id}-${s.id}`;
+    },
+
+    // The JsonnetSnippet of a stage. Two stages of one workload may share a
+    // default object name (valkey's cache and instance both default to
+    // `valkey`), so the snippet is named after the stage itself.
+    snippetName(w, s) {
+      return `${w.id}-${s.id}`;
+    },
+
+    // One JsonnetSnippet TLA entry. A string binds as a string; every other type
+    // binds as Jsonnet code, or the snippet would forward `"1"` where kurly
+    // expects `1`. The value is JSON-quoted, which YAML reads as a
+    // double-quoted scalar, so no example can break the document.
+    tlaEntry(t) {
+      const a = t.arg;
+      const raw = a.example != null ? a.example : a.default != null ? a.default : '';
+      const isString = !a.type || a.type === 'string';
+      const value = isString ? String(raw) : this.fmtValue(a.type, raw);
+      const code = isString ? '' : '\n      code: true';
+      return `    - name: ${t.name}\n      value: ${JSON.stringify(value)}${code}`;
     },
 
     // The controller a stage rolls out, so a StageSet can gate on it. A stage
@@ -243,18 +267,13 @@ document.addEventListener('alpine:init', () => {
       const libName = `kurly-${w.id}`;
       const stages = w.stages || [s];
 
-      // A TLA is one list entry keyed by name. Values bind as strings, which is
-      // what every parameter here wants — a snippet taking a number parses it
-      // itself, so nothing needs `code: true`. Only the configured stage carries
+      // A TLA is one list entry keyed by name. Only the configured stage carries
       // them; the rest render with their defaults.
-      const tlaLines = this.tlas.map((t) => {
-        const example = t.arg.example != null ? t.arg.example : t.arg.default != null ? t.arg.default : '';
-        return `    - name: ${t.name}\n      value: "${example}"`;
-      });
+      const tlaLines = this.tlas.map((t) => this.tlaEntry(t));
       const tlaBlock = tlaLines.length ? `  tlas:\n${tlaLines.join('\n')}\n` : '';
 
       const snippets = stages.map((st) => {
-        const name = this.stageName(w, st);
+        const name = this.snippetName(w, st);
         const indented = this.snippetFor(w, st)
           .split('\n')
           .map((l) => (l ? `      ${l}` : ''))
@@ -289,7 +308,7 @@ ${tlas}`;
       sourceRef:
         apiVersion: jaas.metio.wtf/v1
         kind: JsonnetSnippet
-        name: ${name}${readyChecks}`;
+        name: ${this.snippetName(w, st)}${readyChecks}`;
       });
 
       return `apiVersion: source.toolkit.fluxcd.io/v1

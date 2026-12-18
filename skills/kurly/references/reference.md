@@ -48,7 +48,7 @@ spec: { sourceRef: { kind: OCIRepository, name: kurly-tik } }
 # 3 — the snippet: compose the workload with your features; adaptations are TLAs.
 apiVersion: jaas.metio.wtf/v1
 kind: JsonnetSnippet
-metadata: { name: tik, namespace: tik }
+metadata: { name: tik-backend, namespace: tik }
 spec:
   serviceAccountName: tik-renderer
   files:
@@ -82,7 +82,7 @@ spec:
       sourceRef:
         apiVersion: jaas.metio.wtf/v1
         kind: JsonnetSnippet
-        name: tik
+        name: tik-backend
       readyChecks:
         checks:
           - apiVersion: apps/v1
@@ -95,4 +95,18 @@ spec:
 Each parameter is either **hard-coded** into the snippet (`kurly.store('/var/lib/tik', '5Gi')`)
 or **passed through** as a TLA — threaded into the `function(params)` signature
 and supplied by `spec.tlas`. The Assembler toggles between the two per input and
-lists exactly which TLAs your snippet must provide.
+lists exactly which TLAs your snippet must provide. A string parameter binds as a
+string TLA; every other type (an int, a bool, an array, an object) carries
+`code: true` with its value as a Jsonnet literal, so `replicas` arrives as `2`
+rather than `"2"`:
+
+```yaml
+  tlas:
+    - name: replicas
+      value: "2"
+      code: true
+```
+
+Each stage gets its own snippet, named `<workload>-<stage>`, because two stages
+of one workload can share a default object name. A stage's ready check names the
+controller by the `name` you hard-coded, or by the stage's default.
