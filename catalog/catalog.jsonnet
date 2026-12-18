@@ -954,6 +954,11 @@ local declaredRequests(fn) =
 local secretsOf(fn) =
   local items = main.list(fn()).items;
   local tmpls = pssLib.podTemplates(items);
+  // Init and ephemeral containers read Secrets the same way, and the kubelet
+  // refuses to start a pod whose init container names a missing one.
+  local allContainers(t) = std.get(t.spec, 'containers', [])
+                           + std.get(t.spec, 'initContainers', [])
+                           + std.get(t.spec, 'ephemeralContainers', []);
   if tmpls == [] then null
   else
     // A Secret mounted as files: the volume names it, and the mount that carries
@@ -967,7 +972,7 @@ local secretsOf(fn) =
         }
         for v in std.get(t.spec, 'volumes', [])
         if std.objectHas(v, 'secret')
-        for c in std.get(t.spec, 'containers', [])
+        for c in allContainers(t)
         for m in std.get(c, 'volumeMounts', [])
         if m.name == v.name
       ]
@@ -977,13 +982,13 @@ local secretsOf(fn) =
     local fromEnv = std.set(std.flattenArrays([
       [
         { name: e.secretRef.name, as: 'environment' }
-        for c in std.get(t.spec, 'containers', [])
+        for c in allContainers(t)
         for e in std.get(c, 'envFrom', [])
         if std.objectHas(e, 'secretRef')
       ]
       + [
         { name: v.valueFrom.secretKeyRef.name, as: 'environment' }
-        for c in std.get(t.spec, 'containers', [])
+        for c in allContainers(t)
         for v in std.get(c, 'env', [])
         if std.objectHas(v, 'valueFrom') && std.objectHas(v.valueFrom, 'secretKeyRef')
       ]
@@ -1960,6 +1965,11 @@ local workloadEntries =
       'tik/backend',
     ])
   ) : 'catalog: the set of stages reading a Secret without declaring its keys has changed — a new one needs secretKeys, or a documented reason why its contents cannot be generated',
+  // An init container gates the whole pod: the kubelet will not start one whose
+  // init container reads a missing Secret, so a Secret consumed only there is as
+  // much a prerequisite as one the application reads.
+  assert std.member(secretsOf(stageImports['opencloud/server']), { name: 'opencloud', as: 'environment' })
+         : 'catalog: secrets misses a Secret that only an init container consumes',
   // `scaling` and `profile` are derived independently — one reads the storage
   // topology, the other asks production() what it did — so they can disagree,
   // and a disagreement means one of them is lying. A stage that cannot scale
