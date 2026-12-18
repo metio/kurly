@@ -106,6 +106,30 @@ if conftest test --policy policy "$badsecret"/secret.json >/dev/null 2>&1; then
 fi
 echo "the guard fires on a rendered Secret"
 
+# Prove the image and memory-limit rules reach every container a pod pulls: an
+# init container on :latest, an init container without a memory limit, and an
+# image whose only colon belongs to a registry port must each FAIL the policy.
+echo "== the image and memory-limit guards fire on init containers and port-only references =="
+badimage="$(mktemp -d)"
+trap 'rm -rf "$workdir" "$badpair" "$badsecret" "$badimage"' EXIT
+deploy() {
+  printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"probe","labels":{"app.kubernetes.io/managed-by":"kurly"}},"spec":{"selector":{"matchLabels":{"name":"probe"}},"template":{"spec":{"initContainers":[%s],"containers":[%s]}}}}' "$1" "$2"
+}
+ok='{"name":"app","image":"docker.io/library/busybox:1.37","resources":{"limits":{"memory":"64Mi"}}}'
+deploy '{"name":"init","image":"docker.io/library/busybox:latest","resources":{"limits":{"memory":"64Mi"}}}' "$ok" > "$badimage/init-latest.json"
+deploy '{"name":"init","image":"docker.io/library/busybox:1.37"}' "$ok" > "$badimage/init-no-limit.json"
+deploy "$ok" '{"name":"app","image":"registry.local:5000/app","resources":{"limits":{"memory":"64Mi"}}}' > "$badimage/port-untagged.json"
+deploy "$ok" '{"name":"app","image":"registry.local:5000/app:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000","resources":{"limits":{"memory":"64Mi"}}}' > "$badimage/port-tagged.json"
+for bad in init-latest init-no-limit port-untagged; do
+  if conftest test --policy policy "$badimage/$bad.json" >/dev/null 2>&1; then
+    echo "::error::image/memory-limit guard passed the $bad fixture" >&2
+    exit 1
+  fi
+done
+conftest test --policy policy "$badimage/port-tagged.json" >/dev/null \
+  || { echo "::error::a tagged image on a registry with a port was refused" >&2; exit 1; }
+echo "the guards fire on init containers and on a port-only image reference"
+
 echo "== pluto (removed / deprecated APIs) =="
 pluto detect-files --directory "$mandir" --target-versions k8s=v1.31.0
 
