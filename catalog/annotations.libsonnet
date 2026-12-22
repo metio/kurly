@@ -100,13 +100,13 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
     version: d.fn('The workload version, stamped as app.kubernetes.io/version on every object.', [
       d.arg('version', d.T.string, required=true, example='1.2.3'),
     ]) + { kinds: allKinds, group: 'container' },
-    labels: d.fn('Extra labels on metadata and the pod template (never on immutable selectors).', [
+    labels: d.fn('Extra labels on metadata and the pod template (never on immutable selectors; a key a selector matches on must carry the workload name or the render fails).', [
       d.arg('labels', d.T.object, required=true, example={ team: 'payments' }),
     ]) + { kinds: allKinds, group: 'container' },
     annotations: d.fn('Extra annotations on metadata and the pod template.', [
       d.arg('annotations', d.T.object, required=true, example={ 'prometheus.io/scrape': 'true' }),
     ]) + { kinds: allKinds, group: 'container' },
-    podLabels: d.fn('Labels on the pod template ONLY (never the workload metadata or the immutable selector) — for network-policy selectors and log collection.', [
+    podLabels: d.fn('Labels on the pod template ONLY (never the workload metadata or the immutable selector; a key a selector matches on must carry the workload name or the render fails) — for network-policy selectors and log collection.', [
       d.arg('podLabels', d.T.object, required=true, example={ tier: 'database' }),
     ]) + { kinds: allKinds, group: 'container' },
     podAnnotations: d.fn('Annotations on the pod template ONLY — for sidecar injection and scrape hints that are meaningless on the controller object.', [

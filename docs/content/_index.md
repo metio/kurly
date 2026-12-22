@@ -170,7 +170,9 @@ kurly.http('app', image) + kurly.mesh.istio()
 `podLabels` and `podAnnotations` land on the pod template only, never on the
 controller's immutable selector, which is what makes composing a mesh onto a
 running workload an ordinary rollout: a selector that changed would need a
-delete and reinstall.
+delete and reinstall. A `labels` or `podLabels` entry under a key the
+selectors use (`app.kubernetes.io/name`, and `name` on a Deployment or
+DaemonSet) must carry the workload's own name, or the render fails.
 
 Each half turns off on its own. For Istio, `mtls=null` emits no
 `PeerAuthentication` and per-port overrides go through `peerAuthentication`,
