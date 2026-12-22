@@ -156,7 +156,8 @@ fi
 pinned_fixture() {
   fixture "$1"
   mkdir -p "$dir/workloads/carried" "$dir/workloads/fresh"
-  local digest="sha256:$(printf '%064d' 0)"
+  local digest
+  digest="sha256:$(printf '%064d' 0)"
   echo "docker.io/library/carried:1@$digest" >"$dir/workloads/carried/s.image"
   echo "docker.io/library/fresh:1@$digest" >"$dir/workloads/fresh/s.image"
   git -C "$dir" init --quiet

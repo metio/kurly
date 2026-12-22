@@ -40,6 +40,9 @@
 # hours against a rate limit, and one bumped image should not have to pay for it.
 set -euo pipefail
 
+# shellcheck source=scripts/jsonnet-string.sh
+. "$(dirname "${BASH_SOURCE[0]}")/jsonnet-string.sh"
+
 # The workload glob below expands in the shell's collation order, and a locale
 # that ignores punctuation orders `calibre-web` after `calibre` where C orders it
 # before. The generated file would then differ between a contributor's machine
@@ -63,7 +66,7 @@ trap 'rm -f "$previous"' EXIT
   # Closed into a real file rather than a process substitution: jsonnet reopens
   # the path it is given, and /dev/fd/N has already been consumed by then.
   if [ -f "$tmp" ]; then
-    partial="$(mktemp --suffix=.libsonnet)"
+    partial="$(mktemp)"
     cat "$tmp" > "$partial"
     printf '}\n' >> "$partial"
     jsonnet "$partial" 2>/dev/null || echo '{}'
@@ -85,7 +88,7 @@ emit_carried() {
     . as $e
     | ($order + (($e | keys) - $order))[]
     | select($e[.] != null)
-    | "    \(.): '"'"'\($e[.])'"'"',"' <<<"$2"
+    | "    \(.): \($e[.] | tojson),"' <<<"$2"
   printf '  },\n'
 }
 
@@ -202,10 +205,11 @@ for dir in workloads/*/; do
   {
     # jsonnetfmt quotes a key only when it must; emit quoted and let it decide.
     printf "  '%s': {\n" "$id"
-    [ -n "$license" ] && printf "    license: '%s',\n" "$license"
-    [ -n "$title" ] && printf "    title: '%s',\n" "${title//\'/\\\'}"
-    [ -n "$source" ] && printf "    source: '%s',\n" "$source"
-    [ -n "$url" ] && printf "    homepage: '%s',\n" "$url"
+    # A label is data, so it is written JSON-encoded, never spliced into quotes.
+    [ -n "$license" ] && printf '    license: %s,\n' "$(jsonnet_string "$license")"
+    [ -n "$title" ] && printf '    title: %s,\n' "$(jsonnet_string "$title")"
+    [ -n "$source" ] && printf '    source: %s,\n' "$(jsonnet_string "$source")"
+    [ -n "$url" ] && printf '    homepage: %s,\n' "$(jsonnet_string "$url")"
     printf '  },\n'
   } >> "$tmp"
 done

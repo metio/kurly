@@ -27,6 +27,9 @@
 # derived for the rest.
 set -euo pipefail
 
+# shellcheck source=scripts/jsonnet-string.sh
+. "$(dirname "${BASH_SOURCE[0]}")/jsonnet-string.sh"
+
 # .build/catalog.json is a BUILD ARTIFACT with no committed copy, so a fresh
 # checkout does not have one — CI included. Producing it here rather than
 # failing means a gate depends on the DATA it needs instead of on somebody
@@ -46,7 +49,7 @@ previous="$(mktemp)"
 # reopens the path it is given, and /dev/fd/N is already at end of file by then,
 # so it fails to parse — silently, since a failure here reads as "nothing was
 # derived before".
-partial="$(mktemp --suffix=.libsonnet)"
+partial="$(mktemp)"
 trap 'rm -f "$previous" "$partial"' EXIT
 
 closePartial() {
@@ -164,7 +167,9 @@ while IFS=$'\t' read -r id url; do
     answered=$((answered + 1))
     {
       printf "  '%s': {\n" "$id"
-      jq --raw-output 'to_entries[] | if (.value | type) == "boolean" then "    \(.key): \(.value)," else "    \(.key): '"'"'\(.value)'"'"'," end' <<<"$entry"
+      # JSON-encoded like a fresh answer: a carried value is data as much as one
+      # just fetched, and a boolean comes out bare.
+      jq --raw-output 'to_entries[] | "    \(.key): \(.value | tojson),"' <<<"$entry"
       printf '  },\n'
     } >> "$tmp"
   }
@@ -199,6 +204,8 @@ while IFS=$'\t' read -r id url; do
   license="$(jq --raw-output '.license // empty' <<<"$reply")"
   name="$(jq --raw-output '.name // empty' <<<"$reply")"
   homepage="$(jq --raw-output '.homepage // empty' <<<"$reply")"
+  # The forge's homepage is free text, and the catalogue publishes it as a link.
+  [[ "$homepage" =~ ^https?:// ]] || homepage=""
   archived="$(jq --raw-output '.archived // false' <<<"$reply")"
   gone="$(jq --raw-output '.gone // false' <<<"$reply")"
 
@@ -215,9 +222,10 @@ while IFS=$'\t' read -r id url; do
   answered=$((answered + 1))
   {
     printf "  '%s': {\n" "$id"
-    [ -n "$license" ] && printf "    license: '%s',\n" "$license"
-    [ -n "$name" ] && printf "    name: '%s',\n" "${name//\'/\\\'}"
-    [ -n "$homepage" ] && printf "    homepage: '%s',\n" "$homepage"
+    # Fetched values are written JSON-encoded, never spliced into quotes.
+    [ -n "$license" ] && printf '    license: %s,\n' "$(jsonnet_string "$license")"
+    [ -n "$name" ] && printf '    name: %s,\n' "$(jsonnet_string "$name")"
+    [ -n "$homepage" ] && printf '    homepage: %s,\n' "$(jsonnet_string "$homepage")"
     [ "$archived" = true ] && printf '    archived: true,\n'
     printf '  },\n'
   } >> "$tmp"

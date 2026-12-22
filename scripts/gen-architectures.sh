@@ -9,6 +9,10 @@
 # rerun it when an image is bumped (Renovate touches the .image file, this reads
 # it). check-catalog fails if an image-bearing stage has no entry.
 set -uo pipefail
+
+# shellcheck source=scripts/jsonnet-string.sh
+. "$(dirname "${BASH_SOURCE[0]}")/jsonnet-string.sh"
+export -f jsonnet_string
 # Run from the repository root, like every other generator here.
 
 out=catalog/architectures.gen.libsonnet
@@ -50,8 +54,9 @@ inspect_one() {
        | if type == "array" then { architectures: . }
          elif has("digest") then { digest: .digest, architectures: .architectures }
          else { architectures: .architectures } end' "$PREVIOUS" 2>/dev/null || true)"
-    [ -z "$previous" ] || printf '  "%s": %s,\n' "$key" \
-      "$(printf '%s' "$previous" | sed "s/\"digest\":/digest:/; s/\"architectures\":/architectures:/; s/\"/'/g")"
+    # Written as jq encoded it: a JSON object is a Jsonnet object with the same
+    # meaning, while rewriting its quotes would turn a value into source.
+    [ -z "$previous" ] || printf '  "%s": %s,\n' "$key" "$previous"
     return 0
   fi
   # skopeo refuses a reference that carries BOTH a tag and a digest — the very
@@ -83,7 +88,7 @@ inspect_one() {
     kept="$(jq --compact-output --arg key "$key" \
       '.[$key] // empty | if type == "array" then { architectures: . } else . end' "$PREVIOUS" 2>/dev/null || true)"
     if [ -n "$kept" ]; then
-      printf '  "%s": %s,\n' "$key" "$(printf '%s' "$kept" | sed "s/\"digest\":/digest:/; s/\"architectures\":/architectures:/; s/\"/'/g")"
+      printf '  "%s": %s,\n' "$key" "$kept"
     else
       printf '::error::%s: registry unreachable and nothing derived before\n' "$key" >&2
     fi
@@ -106,7 +111,7 @@ inspect_one() {
   # architectures for this month's image.
   local digest="${ref##*@}"
   case "$digest" in sha256:*) ;; *) digest="" ;; esac
-  printf '  "%s": { digest: '"'"'%s'"'"', architectures: %s },\n' "$key" "$digest" "$arches"
+  printf '  "%s": { digest: %s, architectures: %s },\n' "$key" "$(jsonnet_string "$digest")" "$arches"
 }
 export -f inspect_one
 

@@ -31,6 +31,10 @@
 # or on a schedule, never in the per-PR gate.
 set -uo pipefail
 
+# shellcheck source=scripts/jsonnet-string.sh
+. "$(dirname "${BASH_SOURCE[0]}")/jsonnet-string.sh"
+export -f jsonnet_string
+
 out=catalog/signatures.gen.libsonnet
 
 # STAGES (space-separated `<workload>/<stage>` keys) narrows the sweep, keeping
@@ -54,9 +58,10 @@ keep_previous() {
   local key="$1" kept
   kept="$(jq --compact-output --arg key "$key" '.[$key] // empty' "$PREVIOUS" 2>/dev/null || true)"
   [ -n "$kept" ] || return 1
-  # JSON to Jsonnet: unquote the keys, single-quote the values.
-  printf '  "%s": %s,\n' "$key" \
-    "$(printf '%s' "$kept" | sed -E 's/"(digest|signed|identity|issuer|sourceRepository)":/\1:/g; s/"/'"'"'/g; s/'"'"'(true|false)'"'"'/\1/g')"
+  # A JSON object is a Jsonnet object with the same meaning, so the entry is
+  # written as jq encoded it; rewriting its quotes would turn a value holding an
+  # apostrophe into source.
+  printf '  "%s": %s,\n' "$key" "$kept"
 }
 export -f keep_previous
 
@@ -146,13 +151,14 @@ inspect_one() {
     rm -f "$err"
     fields="$(signer_of "$ref")" || fields=""
     IFS=$'\t' read -r identity issuer repo <<<"$fields"
-    {
-      printf '  "%s": { digest: '"'"'%s'"'"', signed: true' "$key" "$digest"
-      [ -z "$identity" ] || printf ", identity: '%s'" "$identity"
-      [ -z "$issuer" ] || printf ", issuer: '%s'" "$issuer"
-      [ -z "$repo" ] || printf ", sourceRepository: '%s'" "$repo"
-      printf ' },\n'
-    }
+    # The certificate's values are data, so jq encodes the entry. One line per
+    # entry, so the sort below orders whole entries.
+    printf '  "%s": %s,\n' "$key" "$(jq --compact-output --null-input \
+      --arg digest "$digest" --arg identity "$identity" --arg issuer "$issuer" --arg repo "$repo" \
+      '{ digest: $digest, signed: true }
+       + (if $identity == "" then {} else { identity: $identity } end)
+       + (if $issuer == "" then {} else { issuer: $issuer } end)
+       + (if $repo == "" then {} else { sourceRepository: $repo } end)')"
     return 0
   fi
 
@@ -162,7 +168,7 @@ inspect_one() {
   # supply chain claim derived from a 429.
   if grep -qi 'no signatures found\|no matching signatures' "$err"; then
     rm -f "$err"
-    printf '  "%s": { digest: '"'"'%s'"'"', signed: false },\n' "$key" "$digest"
+    printf '  "%s": { digest: %s, signed: false },\n' "$key" "$(jsonnet_string "$digest")"
     return 0
   fi
   printf '::warning::%s: could not ask (%s)\n' "$key" "$(tr -d '\n' <"$err" | head -c 120)" >&2
