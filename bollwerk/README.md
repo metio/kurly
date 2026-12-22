@@ -67,7 +67,7 @@ ServiceAccount and token automount, Service `externalIPs`, and NetworkPolicy
 remote-access ports. Each carries the source's BSI annotations
 (`policies.opencode.de/bsi-requirement`, …).
 
-## Four deliberate departures from the source
+## Six deliberate departures from the source
 
 - **Pod-spec located by shape, not `object.kind`.** The source branches the
   pod-spec location on `object.kind`, which is unreliable under native VAP —
@@ -83,6 +83,14 @@ remote-access ports. Each carries the source's BSI annotations
 - **Policy 130 reinterpreted.** The source's `disallow-remote-access-ports` is a
   legacy Kyverno `anyPattern` (not CEL); Bollwerk renders its **intent** as CEL —
   no NetworkPolicy ingress rule may open SSH/Telnet/RDP/VNC (22/23/3389/5900).
+- **Policy 027 reads the pod-level sysctls.** The source selects
+  `container.securityContext.sysctls`, a field the core/v1 container
+  `SecurityContext` does not have, so the rule could never fail. Bollwerk reads
+  `spec.securityContext.sysctls`, the field the policy's own message names.
+- **Policy 005 reaches `envFrom.prefix` optionally.** The prefix is optional and
+  selecting an absent field is an evaluation error, which under
+  `failurePolicy: Fail` reported every prefix-less ConfigMap `envFrom` as a
+  violation. Bollwerk selects it with `.?prefix.orValue('')`.
 
 - **Policies 013, 017 and 018 waive the non-root rules for a pod in its own
   user namespace** (`spec.hostUsers: false`). The Kubernetes Pod Security
@@ -137,6 +145,9 @@ actually reaches the apiserver), so nothing falls back to `default`. The
 [e2e](../.github/workflows/e2e-bollwerk.yml) proves this against a real API server:
 it installs these policies and applies the whole workload catalogue, asserting each
 admits while a privileged pod and a default-ServiceAccount pod are denied.
+The rules themselves are checked by `check-bollwerk`, which binds every policy
+`Warn` and asks a kind cluster whether each named rule warns on a manifest that
+must trip it and stays quiet on one that must not.
 
 > The dedicated ServiceAccount is emitted for **every** workload now, and every pod
 > carries a `serviceAccountName`. If you had RBAC bound to the namespace `default`

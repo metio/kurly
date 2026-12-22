@@ -232,11 +232,14 @@
           |||,
           message: 'Environment variable names containing sensitive words must use secretKeyRef.',
         },
+        // EnvFromSource.prefix is optional, so it is reached with `.?`: selecting
+        // an absent field is an evaluation error, which under failurePolicy Fail
+        // counts as a violation.
         {
           expression: |||
             variables.containers.all(container,
               container.?envFrom.orValue([]).all(envFrom,
-                !envFrom.prefix.matches('(?i).*(secret|key|token|password|passwort|kennwort|user|nutzer).*')
+                !envFrom.?prefix.orValue('').matches('(?i).*(secret|key|token|password|passwort|kennwort|user|nutzer).*')
                 || has(envFrom.secretRef)
               )
             )
@@ -532,10 +535,12 @@
           expression: "variables.containers.all(container, container.?securityContext.?procMount.orValue('Default') == 'Default')",
           message: 'Changing the proc mount from the default is not allowed.',
         },
+        // sysctls exist only on the PodSecurityContext; a container's
+        // SecurityContext has no such field.
         {
           expression: |||
-            variables.containers.all(container, container.?securityContext.?sysctls.orValue([]).all(sysctl, sysctl == '' ||
-              has(sysctl.name) && sysctl.name in variables.allowedSysctls))
+            variables.podSpec.?securityContext.?sysctls.orValue([]).all(sysctl,
+              sysctl.name in variables.allowedSysctls)
           |||,
           message: 'Setting additional sysctls above the allowed type is disallowed. The field spec.securityContext.sysctls must be unset or not use any other names than kernel.shm_rmid_forced, net.ipv4.ip_local_port_range, net.ipv4.ip_unprivileged_port_start, net.ipv4.tcp_syncookies and net.ipv4.ping_group_range.',
         },
