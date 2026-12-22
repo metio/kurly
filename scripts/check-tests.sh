@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: The kurly Authors
 # SPDX-License-Identifier: 0BSD
 
-# The assertion suites plus the requiresService negative check. jsonnet has no
-# try/catch, so the "compose an exposure onto a Service-less workload must
-# fail" invariant can't live in an assertion file — it is exercised here.
+# The assertion suites plus the negative checks (requiresService, the exclusion
+# groups, the composition guards, selector-rewriting labels). jsonnet has no
+# try/catch, so an invariant that must make a render fail can't live in an
+# assertion file — it is exercised here.
 
 # The k8s-libsonnet dependency floats at upstream HEAD (matching the JOI
 # images); vendor it fresh so the suites test what clusters actually run.
@@ -83,6 +84,23 @@ if jsonnet -J vendor -e "local kurly = import 'main.libsonnet'; kurly.list(kurly
   exit 1
 fi
 echo "backup exclusion assert fired as expected"
+
+# A user label must never rewrite a key the workload's own selectors match on:
+# the controller's immutable selector would then match no pod of its template,
+# and every Service, PodDisruptionBudget, NetworkPolicy and ServiceMonitor that
+# selects by the same labels would select nothing.
+for case in \
+  "kurly.http('w', 'img:1') + kurly.labels({ 'app.kubernetes.io/name': 'x' })" \
+  "kurly.http('w', 'img:1') + kurly.podLabels({ 'app.kubernetes.io/name': 'x' })" \
+  "kurly.http('w', 'img:1') + kurly.labels({ name: 'x' })" \
+  "kurly.daemon('d', 'img:1') + kurly.podLabels({ name: 'x' })" \
+  "kurly.stateful('s', 'img:1') + kurly.labels({ 'app.kubernetes.io/name': 'x' })"; do
+  if jsonnet -J vendor -e "local kurly = import 'main.libsonnet'; kurly.list(${case})" >/dev/null 2>&1; then
+    echo "a selector-rewriting label rendered instead of failing: ${case}" >&2
+    exit 1
+  fi
+done
+echo "selector label assert fired as expected"
 
 # A network or mesh recipe configures a workload, so composing one onto anything
 # that is not one — a bare manifest, a hand-authored custom resource — must fail
