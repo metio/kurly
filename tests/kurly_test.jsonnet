@@ -1117,6 +1117,93 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     ],
     [['Service', 'ServiceAccount', 'StatefulSet'], 'db-headless', 'None', '5Gi', null, 3]
   ),
+  // An exposure on a stateful workload routes to an ordinary ClusterIP Service
+  // the kind renders beside the headless one, on the servicePort.
+  local statefulDb = kurly.stateful('db', 'ghcr.io/example/db:16') + kurly.port(8080) + kurly.store('/var/lib/db', '5Gi'),
+  local servicesOf(app) = { [m.metadata.name]: m for m in kurly.list(app).items if m.kind == 'Service' },
+  local routeResolves(app) =
+    local services = servicesOf(app);
+    std.all([
+      std.objectHas(services, ref.name) && std.member([p.port for p in services[ref.name].spec.ports], ref.port)
+      for m in kurly.list(app).items
+      if m.kind == 'HTTPRoute'
+      for rule in m.spec.rules
+      for ref in rule.backendRefs
+    ]),
+  local ingressResolves(app) =
+    local services = servicesOf(app);
+    std.all([
+      local b = path.backend.service;
+      std.objectHas(services, b.name) && std.member([p.name for p in services[b.name].spec.ports], b.port.name)
+      for m in kurly.list(app).items
+      if m.kind == 'Ingress'
+      for rule in m.spec.rules
+      for path in rule.http.paths
+    ]),
+  stateful_exposure_routes_to_a_rendered_service: std.assertEqual(
+    [
+      [
+        routeResolves(statefulDb + sp + kurly.expose.gateway('db.example.com', 'gw')),
+        ingressResolves(statefulDb + sp + kurly.expose.ingress('db.example.com')),
+        std.objectHas(servicesOf(statefulDb + sp + kurly.expose.gateway('db.example.com', 'gw')), 'db'),
+        std.objectHas(servicesOf(statefulDb + sp + kurly.expose.ingress('db.example.com')), 'db'),
+      ]
+      for sp in [{}, kurly.servicePort(9000)]
+    ],
+    [[true, true, true, true], [true, true, true, true]]
+  ),
+  stateful_routed_service_shape: std.assertEqual(
+    local app = statefulDb + kurly.servicePort(9000) + kurly.extraPort('metrics', 9100)
+                + kurly.serviceType('LoadBalancer') + kurly.serviceAnnotations({ a: 'b' })
+                + kurly.expose.gateway('db.example.com', 'gw');
+    local svc = servicesOf(app).db;
+    [
+      std.objectHas(svc.spec, 'clusterIP'),
+      [[p.name, p.port, p.targetPort] for p in svc.spec.ports],
+      svc.spec.type,
+      svc.metadata.annotations,
+      svc.metadata.labels['kurly.metio.wtf/service'],
+      svc.spec.selector == app.statefulset.spec.selector.matchLabels,
+    ],
+    [false, [['http', 9000, 'http'], ['metrics', 9100, 'metrics']], 'LoadBalancer', { a: 'b' }, 'routed', true]
+  ),
+  stateful_headless_service_port: std.assertEqual(
+    (kurly.stateful('s', 'img:1') + kurly.port(3306) + kurly.servicePort(3306)).service.spec.ports[0].port,
+    3306
+  ),
+  stateful_production_exposure_resolves: std.assertEqual(
+    local parts = kurly.production(statefulDb, host='db.example.com', gateway='shared');
+    local items = kurly.list(parts).items;
+    local services = { [m.metadata.name]: m for m in items if m.kind == 'Service' };
+    [
+      std.objectHas(services, ref.name) && std.member([p.port for p in services[ref.name].spec.ports], ref.port)
+      for m in items
+      if m.kind == 'HTTPRoute'
+      for rule in m.spec.rules
+      for ref in rule.backendRefs
+    ],
+    [true]
+  ),
+  stateful_without_exposure_unchanged: std.assertEqual(
+    local items = kurly.list(statefulDb + kurly.servicePort(9000)).items;
+    [std.length(items), [m.metadata.name for m in items if m.kind == 'Service']],
+    [3, ['db-headless']]
+  ),
+  // Both Services carry the selector labels, so the monitor must exclude the
+  // routed one or it scrapes every pod twice.
+  stateful_servicemonitor_single_target: std.assertEqual(
+    local app = statefulDb + kurly.serviceMonitor(port='http') + kurly.expose.gateway('db.example.com', 'gw');
+    local items = kurly.list(app).items;
+    local sel = [m for m in items if m.kind == 'ServiceMonitor'][0].spec.selector;
+    local matches(labels) =
+      std.all([std.get(labels, l) == sel.matchLabels[l] for l in std.objectFields(sel.matchLabels)])
+      && std.all([
+        if e.operator == 'DoesNotExist' then !std.objectHas(labels, e.key) else false
+        for e in std.get(sel, 'matchExpressions', [])
+      ]);
+    [m.metadata.name for m in items if m.kind == 'Service' && matches(m.metadata.labels)],
+    ['db-headless']
+  ),
   // The store still mounts at its path, sourced from the template's 'store' volume.
   stateful_store_mount: std.assertEqual(
     local s = kurly.stateful('db', 'ghcr.io/example/db:16') + kurly.store('/var/lib/db', '5Gi');

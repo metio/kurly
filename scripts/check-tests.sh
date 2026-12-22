@@ -60,6 +60,14 @@ if jsonnet -J vendor -e "local kurly = import 'main.libsonnet'; kurly.worker('w'
 fi
 echo "requiresService assert fired as expected"
 
+# A stateful workload routes an exposure to its http port, so composing one
+# without kurly.port must fail rather than render a route to nothing.
+if jsonnet -J vendor -e "local kurly = import 'main.libsonnet'; kurly.list(kurly.stateful('s', 'img:1') + kurly.expose.gateway('s.example.com', 'gw'))" >/dev/null 2>&1; then
+  echo "composing an exposure onto a stateful workload without a port rendered instead of failing" >&2
+  exit 1
+fi
+echo "stateful-without-port exposure assert fired as expected"
+
 # The exclusion assert must fire when two members of one exclusion group are
 # composed — here two exposure recipes on one workload.
 if jsonnet -J vendor -e "local kurly = import 'main.libsonnet'; kurly.http('h', 'img:1') + kurly.expose.ingress('h.example.com') + kurly.expose.gateway('h.example.com', 'gw')" >/dev/null 2>&1; then
