@@ -409,3 +409,5 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+bash scripts/check-release-tags.sh
