@@ -409,3 +409,6 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# The smoke harness's delivery path, against stubbed tools.
+bash scripts/check-smoke-lib.sh
