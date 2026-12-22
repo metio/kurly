@@ -384,6 +384,21 @@ negative "memcached losing its derived limit to an unrelated one" \
 positive "memcached sized through memoryMB" \
   "$K k.list((import 'workloads/memcached/cache.libsonnet')(memoryMB=4096))"
 
+# An autoscaler sets a replica count, so it targets the workload's own
+# Deployment or StatefulSet and refuses a kind that has none.
+negative "hpa on a DaemonSet" "$K k.list(k.daemon('d', 'img:1') + k.hpa(1, 3, targetCPU=80))"
+negative "hpa on a CronJob" "$K k.list(k.cron('c', 'img:1', '@daily') + k.hpa(1, 3, targetCPU=80))"
+negative "hpa on a Job" "$K k.list(k.job('j', 'img:1') + k.hpa(1, 3, targetCPU=80))"
+positive "hpa on a StatefulSet" "$K k.list(k.stateful('s', 'img:1') + k.port(80) + k.hpa(1, 3, targetCPU=80))"
+# A ServiceMonitor discovers its targets through a Service; on a kind that
+# renders none it is wired up and never scrapes.
+negative "serviceMonitor on a worker" "$K k.list(k.worker('w', 'img:1') + k.serviceMonitor())"
+negative "serviceMonitor on a DaemonSet" "$K k.list(k.daemon('d', 'img:1') + k.serviceMonitor())"
+negative "serviceMonitor on a CronJob" "$K k.list(k.cron('c', 'img:1', '@daily') + k.serviceMonitor())"
+negative "serviceMonitor on a Job" "$K k.list(k.job('j', 'img:1') + k.serviceMonitor())"
+positive "serviceMonitor on a StatefulSet" "$K k.list(k.stateful('s', 'img:1') + k.port(80) + k.serviceMonitor())"
+positive "serviceMonitor on an http workload" "$K k.list(k.http('h', 'img:1') + k.serviceMonitor())"
+
 # Dragonfly exits at startup when maxmemory is under 256MiB per io thread, so
 # the workload asserts the floor at render — the pod would otherwise CrashLoop
 # with the reason buried in its log.

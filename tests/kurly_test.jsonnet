@@ -449,6 +449,10 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     [h.scaleTargetRef.kind, h.scaleTargetRef.name, h.minReplicas, h.maxReplicas, h.metrics[0].resource.target.averageUtilization],
     ['Deployment', 'shop', 2, 10, 80]
   ),
+  hpa_targets_statefulset: std.assertEqual(
+    (kurly.stateful('db', 'img:1') + kurly.port(5432) + kurly.hpa(1, 3, targetCPU=80)).hpa.spec.scaleTargetRef,
+    { apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'db' }
+  ),
   owned_manifests_ride_along: std.assertEqual(
     std.length(kurly.list(shop + kurly.pdb(maxUnavailable=1) + kurly.serviceMonitor() + kurly.networkPolicy(policyTypes=['Ingress'])).items),
     6  // Deployment + Service + PDB + ServiceMonitor + NetworkPolicy + ServiceAccount
