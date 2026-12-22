@@ -409,3 +409,7 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# check-published asks a live registry and never runs in the gate, so its
+# classification of oras's answers is proved here against a stubbed oras.
+bash tests/check-published_test.sh

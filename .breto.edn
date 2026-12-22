@@ -5,7 +5,7 @@
             "conftest" "cosign" "go" "helm" "jq" "kind" "kubeconform" "kubectl" "minikube"
             "node" "oras" "pluto" "renovate" "skopeo" "spdx-license-list-data@3.29.0" "step" "yq"]
  :env {"LC_COLLATE" "C"}
- :commands {"check-shell" {:run "exec shellcheck --shell=bash --exclude=SC2016,SC2318,SC2329 scripts/*.sh"
+ :commands {"check-shell" {:run "exec shellcheck --shell=bash --exclude=SC2016,SC2318,SC2329 scripts/*.sh tests/*.sh"
                            :description "shellcheck across the scripts"}
             "check-assembler" {:run ["bash" "-euo" "pipefail" "scripts/check-assembler.sh"]
              :description "Drive the docs site assembler and parse what it hands out"}

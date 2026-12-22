@@ -16,10 +16,21 @@
 # whether a job once reported pushing it.
 #
 # A registry that will NOT answer is not the same as an artifact that is not
-# there, and conflating them turns a rate limit into a fleet-wide alarm. Each
-# lookup retries, and a workload whose registry stays unreachable is reported
-# separately as unchecked — the run still fails, because an unchecked claim is
-# not a verified one, but it fails saying which of the two happened.
+# there, and conflating them turns a rate limit into a fleet-wide alarm. The
+# registry's own answer to the one lookup decides, matched positively: ghcr
+# answers `denied` for a repository that does not exist (never 404) and
+# `failed to resolve digest: <ref>: not found` for a repository without
+# `:latest`, and both are a missing release, final and not asked again.
+# Anything else (a 429, a 5xx, a network error, a message nobody has seen yet)
+# is a question the registry did not answer: it is retried, and a workload
+# whose registry stays unanswering is reported separately as unchecked. The run
+# still fails then, because an unchecked claim is not a verified one, but it
+# fails saying which of the two happened and what oras said.
+#
+# The lookup is anonymous, through an empty registry config, so a local login
+# or credential helper cannot change the answers. A limit follows from it: a
+# package whose visibility is private also answers `denied` and is reported as
+# not published, which is what an anonymous consumer meets anyway.
 #
 # Network-bound: run it on demand or on a schedule, never in the per-PR gate.
 set -uo pipefail
@@ -31,39 +42,58 @@ registry="${KURLY_REGISTRY:-ghcr.io/metio/kurly/workloads}"
   exit 1
 }
 
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+regconf="${work}/config.json"
+echo '{}' >"$regconf"
+
+# Prints `missing` for the two answers that mean the artifact is not there and
+# `unchecked` for everything else. The not-found rule anchors on the registry's
+# own prefix because a network error also says `failed to resolve digest`.
+classify() {
+  if grep -qE '^Error response from registry: denied: ' "$1" \
+    || grep -qE '^Error response from registry: failed to resolve digest: .*: not found$' "$1"; then
+    echo missing
+  else
+    echo unchecked
+  fi
+}
+
 missing=""
 unchecked=""
+reasons="${work}/reasons"
+: >"$reasons"
 checked=0
 
 while IFS= read -r id; do
   [ -n "$id" ] || continue
   checked=$((checked + 1))
 
-  # Three attempts with backoff, because a fleet-sized sweep meets a rate limit
-  # sooner or later and one refused answer must not be read as an absent
-  # artifact. `oras resolve` prints a digest on success; the manifest itself is
-  # never fetched, so this costs one HEAD-shaped request per workload.
+  # Three attempts with backoff for an unanswered question, because a
+  # fleet-sized sweep meets a rate limit sooner or later. `oras resolve` prints
+  # a digest on success; the manifest itself is never fetched, so this costs one
+  # HEAD-shaped request per workload.
   digest=""
-  refused=0
+  verdict=""
   for delay in 0 5 20; do
     [ "$delay" = 0 ] || sleep "$delay"
-    if digest="$(oras resolve "${registry}/${id}:latest" 2>/dev/null)" && [ -n "$digest" ]; then
+    if digest="$(oras resolve --registry-config "$regconf" "${registry}/${id}:latest" 2>"${work}/stderr")" \
+      && [ -n "$digest" ]; then
+      verdict=""
       break
     fi
-    # Tell "this repository does not exist" from "the registry would not talk to
-    # us". Only the first is a missing release; the second is a failed question.
-    if oras repo tags "${registry}/${id}" >/dev/null 2>&1; then
-      refused=1
-    fi
     digest=""
+    verdict="$(classify "${work}/stderr")"
+    [ "$verdict" = missing ] && break
   done
 
   if [ -n "$digest" ]; then
     continue
-  elif [ "$refused" = 1 ]; then
-    unchecked="${unchecked}${id} "
-  else
+  elif [ "$verdict" = missing ]; then
     missing="${missing}${id} "
+  else
+    unchecked="${unchecked}${id} "
+    cat "${work}/stderr" >>"$reasons"
   fi
 done < <(jq -r '.workloads[].id' .build/catalog.json)
 
@@ -79,6 +109,9 @@ status=0
 [ -n "$unchecked" ] && {
   echo "::error::the registry would not answer for these — asked, not answered:"
   printf '%s\n' "$unchecked" | tr ' ' '\n' | grep -v '^$' | sort | paste -sd' ' -
+  grep -v "^$" "$reasons" | sort -u | head -n 5 | while IFS= read -r line; do
+    printf "  oras said: %s\n" "$line"
+  done
   status=1
 }
 [ "$status" = 0 ] && echo "every catalogued workload has a published artifact"
