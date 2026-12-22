@@ -47,11 +47,14 @@ registry="${KURLY_REGISTRY:-ghcr.io/metio/kurly}"
 
 # The tag a unit's artifact carries: this run's version when the unit is part of
 # it, otherwise the newest tag it already has. A unit with neither has never been
-# released.
+# released. Membership is exact, since unit names are prefixes of each other.
+# shellcheck source=scripts/release-tag.sh
+. "$(dirname "${BASH_SOURCE[0]}")/release-tag.sh"
 tag_for() {
-  local unit="$1"
-  if grep -qw -- "$unit" <<<"$released"; then printf '%s' "$VERSION"; return 0; fi
-  git tag --list "${unit}-*" | sed "s/^${unit}-//" | sort --version-sort | tail -1
+  local unit="$1" t
+  if tr -s "[:space:]" "\n" <<<"$released" | grep -qxF -- "$unit"; then printf "%s" "$VERSION"; return 0; fi
+  t="$(release_tag_previous "$unit")"
+  printf "%s" "${t#"${unit}"-}"
 }
 
 # What that tag resolves to. Asked by TAG rather than by "latest", which is the

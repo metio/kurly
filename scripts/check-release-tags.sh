@@ -63,7 +63,7 @@ expect "pattern calibre names exactly calibre's tags" \
   "calibre-2026.7.20180320 calibre-2026.8.14175551 calibre-2026.8.3004614" \
   "$(git tag --list | { grep -E -- "$pattern" || true; } | sort | paste -sd' ' -)"
 
-for bad in '' 'cali.bre'; do
+for bad in '' 'cal.ibre'; do
   if bash "$helper" previous "$bad" >/dev/null 2>&1 && bash "$helper" pattern "$bad" >/dev/null 2>&1; then
     echo "::error::release-tag accepted the unit name '${bad}'"
     failed=1
