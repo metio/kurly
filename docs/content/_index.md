@@ -210,6 +210,27 @@ sidecar and says nothing about it, and a policy that selects nothing enforces
 mTLS on nothing. The remaining 18 stages render a custom resource, so their pod
 metadata goes through the operator's own parameter instead.
 
+### Composing a mesh with a network allow-list
+
+The proxy has to reach its control plane: istiod on TCP 15012 for Istio, the
+identity, destination and policy services on TCP 8080, 8086 and 8090 for
+Linkerd. When the workload's `kurly.network` policy restricts egress (an
+`allowTo`, verbatim `egress`, a sidecar's required egress, or a policy type
+that names Egress), the mesh recipe adds those ports to it, after your own
+rules. A policy that only restricts ingress is left with no egress list,
+because a first egress rule would deny every other destination. The rule
+allows the ports to any destination unless you pass `controlPlaneNamespace`,
+which scopes it to the namespace your control plane runs in:
+
+```jsonnet
+app
++ kurly.network.kubernetes(allowTo=[{ pods: { app: 'db' }, ports: [5432] }])
++ kurly.mesh.istio(controlPlaneNamespace='istio-system')
+```
+
+DNS stays yours to allow, as everywhere on the network axis, and the proxy
+needs it too.
+
 ### What kurly does not emit
 
 **No authorization rules** — Istio's `AuthorizationPolicy`, Linkerd's `Server`

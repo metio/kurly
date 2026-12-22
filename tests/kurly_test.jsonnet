@@ -1102,6 +1102,109 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     ]
   ),
 
+  // A mesh proxy must reach its control plane, so a policy that restricts
+  // egress gains the mesh's ports — translated per CNI, after the consumer's own
+  // rules — while a policy that leaves egress open is never given an egress list,
+  // which would deny everything else (DNS included) on all three CNIs.
+  mesh_control_plane_egress_survives_allow_to: std.assertEqual(
+    local db = { pods: { app: 'db' }, ports: [5432] };
+    local egressOf(v, m) =
+      [x for x in kurly.list(shop + kurly.network[v](allowTo=[db]) + kurly.mesh[m]()).items if x.metadata.name == 'shop' && std.endsWith(x.kind, 'NetworkPolicy')][0].spec.egress;
+    {
+      [v + '/' + m]: egressOf(v, m)[1:]
+      for v in ['kubernetes', 'calico', 'cilium']
+      for m in ['istio', 'linkerd']
+    },
+    {
+      'kubernetes/istio': [{ ports: [{ protocol: 'TCP', port: 15012 }] }],
+      'kubernetes/linkerd': [{ ports: [{ protocol: 'TCP', port: 8080 }, { protocol: 'TCP', port: 8086 }, { protocol: 'TCP', port: 8090 }] }],
+      'calico/istio': [{ action: 'Allow', protocol: 'TCP', destination: { ports: [15012] } }],
+      'calico/linkerd': [{ action: 'Allow', protocol: 'TCP', destination: { ports: [8080, 8086, 8090] } }],
+      'cilium/istio': [{ toPorts: [{ ports: [{ port: '15012', protocol: 'TCP' }] }] }],
+      'cilium/linkerd': [{ toPorts: [{ ports: [{ port: '8080', protocol: 'TCP' }, { port: '8086', protocol: 'TCP' }, { port: '8090', protocol: 'TCP' }] }] }],
+    }
+  ),
+  mesh_control_plane_egress_never_creates_egress: std.assertEqual(
+    local gateway = { pods: { app: 'gateway' }, namespace: 'ingress' };
+    local specOf(parts) = [x for x in kurly.list(parts).items if std.endsWith(x.kind, 'NetworkPolicy')][0].spec;
+    local view(s) = { egress: std.objectHas(s, 'egress'), policyTypes: std.get(s, 'policyTypes'), types: std.get(s, 'types') };
+    std.set([
+      std.manifestJsonMinified(view(specOf(p)))
+      for v in ['kubernetes', 'cilium']
+      for m in ['istio', 'linkerd']
+      for p in [
+        kurly.production(shop, mesh=m, networkVariant=v, allowFrom=[gateway]),
+        shop + kurly.network[v](allowFrom=[gateway]) + kurly.mesh[m](),
+      ]
+    ])
+    + std.set([
+      std.manifestJsonMinified(view(specOf(p)))
+      for m in ['istio', 'linkerd']
+      for p in [
+        kurly.production(shop, mesh=m, networkVariant='calico', allowFrom=[gateway]),
+        shop + kurly.network.calico(allowFrom=[gateway]) + kurly.mesh[m](),
+      ]
+    ]),
+    [
+      std.manifestJsonMinified({ egress: false, policyTypes: null, types: null }),
+      std.manifestJsonMinified({ egress: false, policyTypes: null, types: ['Ingress'] }),
+    ]
+  ),
+  mesh_control_plane_namespace_scopes_rule: std.assertEqual(
+    local db = { pods: { app: 'db' }, ports: [5432] };
+    local last(v, m, ns) =
+      local e = [x for x in kurly.list(shop + kurly.network[v](allowTo=[db]) + kurly.mesh[m](controlPlaneNamespace=ns)).items if std.endsWith(x.kind, 'NetworkPolicy')][0].spec.egress;
+      e[std.length(e) - 1];
+    [
+      last('kubernetes', 'istio', 'istio-system').to,
+      last('calico', 'linkerd', 'linkerd').destination.namespaceSelector,
+      last('cilium', 'istio', 'istio-system').toEndpoints,
+    ],
+    [
+      [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'istio-system' } } }],
+      "projectcalico.org/name == 'linkerd'",
+      [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'istio-system' } }],
+    ]
+  ),
+  mesh_control_plane_egress_follows_declared_egress: std.assertEqual(
+    local egressOf(net) = [x for x in kurly.list(shop + net + kurly.mesh.istio()).items if std.endsWith(x.kind, 'NetworkPolicy')][0].spec.egress;
+    [
+      egressOf(kurly.network.kubernetes(policyTypes=['Ingress', 'Egress'])),
+      egressOf(kurly.network.calico(extraSpec={ types: ['Ingress', 'Egress'] })),
+      egressOf(kurly.network.cilium(extraSpec={ enableDefaultDeny: { egress: true } })),
+    ],
+    [
+      [{ ports: [{ protocol: 'TCP', port: 15012 }] }],
+      [{ action: 'Allow', protocol: 'TCP', destination: { ports: [15012] } }],
+      [{ toPorts: [{ ports: [{ port: '15012', protocol: 'TCP' }] }] }],
+    ]
+  ),
+  mesh_control_plane_egress_joins_required_egress: std.assertEqual(
+    local a = kurly.worker('agent', 'ghcr.io/example/agent:1.0.0')
+              + kurly.apiServerClient([{ apiGroups: [''], resources: ['pods'], verbs: ['patch'] }])
+              + kurly.network.kubernetes(allowFrom=[{ pods: { app: 'gateway' } }], policyTypes=['Ingress'])
+              + kurly.mesh.istio();
+    local np = [m for m in kurly.list(a).items if m.kind == 'NetworkPolicy'][0].spec;
+    [np.policyTypes, np.egress],
+    [
+      ['Ingress', 'Egress'],
+      [
+        { ports: [{ protocol: 'TCP', port: 443 }, { protocol: 'TCP', port: 6443 }] },
+        { ports: [{ protocol: 'TCP', port: 15012 }] },
+      ],
+    ]
+  ),
+  mesh_control_plane_egress_ignores_inject: std.assertEqual(
+    local db = { pods: { app: 'db' }, ports: [5432] };
+    local count(m) = std.length([x for x in kurly.list(shop + kurly.network.kubernetes(allowTo=[db]) + m).items if x.kind == 'NetworkPolicy'][0].spec.egress);
+    [
+      count(kurly.mesh.istio(inject=false)),
+      count(kurly.mesh.linkerd(inject=false)),
+      [x.kind for x in kurly.list(shop + kurly.mesh.istio()).items if x.kind == 'NetworkPolicy'],
+    ],
+    [2, 2, []]
+  ),
+
   // --- stateful & job kinds ---------------------------------------------------
   // stateful emits a StatefulSet + a headless Service naming it; the store
   // becomes a per-pod volumeClaimTemplate, not a shared owned PVC.

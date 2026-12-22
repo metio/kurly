@@ -42,6 +42,15 @@
 // which is how the same test could pass there and fail here. The proxy's own
 // metrics name it: srv_name=all-authenticated with authz_name=probe.
 //
+// THE PROXY MUST REACH ITS CONTROL PLANE, so each recipe declares that egress
+// (Istio 15012, Linkerd 8080, 8086 and 8090) and the network axis renders it
+// into the workload's policy ONLY when that policy already restricts egress. An
+// ingress-only policy allows every egress, and giving it a first egress rule
+// would deny everything else. The rule is declared whatever `inject` says,
+// because a namespace-labelled injection adds the proxy all the same. It is not
+// requiredEgress, which is unconditional by contract. DNS stays the consumer's,
+// as the network axis documents, and the proxy needs it too.
+//
 // NEITHER WRITES AN AUTHORIZATION RULE (Istio's AuthorizationPolicy, Linkerd's
 // Server/AuthorizationPolicy). Which principals may call which paths of this
 // workload depends on what else the tenant runs, so it is not a fact a workload
@@ -52,13 +61,14 @@
   // A neutral config.mesh slot, so every variant writes the same shape and the
   // base's computed fields dispatch on `variant` rather than on which optional
   // fields happen to be present.
-  local slot(variant, inject, injectLabels, injectAnnotations, mtls, peerAuthentication) = {
+  local slot(variant, inject, injectLabels, injectAnnotations, mtls, peerAuthentication, controlPlane) = {
     variant: variant,
     inject: inject,
     injectLabels: injectLabels,
     injectAnnotations: injectAnnotations,
     mtls: mtls,
     peerAuthentication: peerAuthentication,
+    controlPlane: controlPlane,
   },
 
   // A recipe claims the shared `mesh` exclusion group, so two meshes cannot
@@ -68,6 +78,14 @@
   // The assert reads a knob only base.core sets, NOT the presence of `config`
   // itself: this very mixin contributes `config`, so asking whether the merged
   // object has one is a question that answers itself and admits everything.
+  // The egress the proxy needs to reach its control plane, as one neutral
+  // allow-list peer: the ports to any destination, or to one namespace when the
+  // consumer names where the control plane runs. No namespace is assumed,
+  // because istio-system and linkerd are install choices and a wrong guess cuts
+  // the proxy off without a word.
+  local scope(ports, namespace) =
+    [{ ports: ports } + (if namespace == null then {} else { namespace: namespace })],
+
   local mesh(name) = {
     assert std.objectHasAll(self.config, 'name') :
            'kurly.mesh recipes configure a workload — compose them onto a kurly kind (http, worker, …)',
@@ -93,7 +111,9 @@
   //           istio-init alike.
   //   peerAuthentication  merged verbatim into the emitted object's spec, for
   //           the per-port overrides this vocabulary does not model
-  istio(mtls='STRICT', inject=true, proxyImage=null, peerAuthentication={}):: mesh('istio') {
+  //   controlPlaneNamespace  the namespace istiod runs in, scoping the
+  //           control-plane egress to it; null allows port 15012 anywhere
+  istio(mtls='STRICT', inject=true, proxyImage=null, peerAuthentication={}, controlPlaneNamespace=null):: mesh('istio') {
     config+:: {
       mesh: slot(
         'istio',
@@ -119,6 +139,9 @@
         if proxyImage == null then {} else { 'sidecar.istio.io/proxyImage': proxyImage },
         mtls,
         peerAuthentication,
+        // xDS and the CA both answer on istiod's 15012; 15014 is monitoring and
+        // 15017 the webhook, inbound to istiod, so neither belongs here.
+        scope([15012], controlPlaneNamespace),
       ),
     },
   },
@@ -147,7 +170,9 @@
   //   proxyImage  the image the injected proxy pulls. Linkerd publishes from
   //          cr.l5d.io, which an allow-list cluster does not permit and an
   //          air-gapped one cannot reach.
-  linkerd(inboundPolicy='all-authenticated', inject=true, proxyImage=null):: mesh('linkerd') {
+  //   controlPlaneNamespace  the namespace the Linkerd control plane runs in,
+  //          scoping the control-plane egress to it; null allows the ports anywhere
+  linkerd(inboundPolicy='all-authenticated', inject=true, proxyImage=null, controlPlaneNamespace=null):: mesh('linkerd') {
     config+:: {
       mesh: slot(
         'linkerd',
@@ -160,6 +185,9 @@
         // object-shaped fields stay empty and the base emits no manifest for it.
         null,
         {},
+        // identity, destination and policy. Identity and destination are
+        // headless Services, so the rule names the pod ports they resolve to.
+        scope([8080, 8086, 8090], controlPlaneNamespace),
       ),
     },
   },

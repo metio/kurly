@@ -4,7 +4,8 @@
 // The renderer behind the kurly.network axis: it turns a workload's neutral
 // allow-list (the config.networkPolicy slot the kurly.network recipes populate)
 // into the manifest for the chosen CNI variant, unioning in the requiredEgress a
-// sidecar declared. base.core calls render(); the public recipes live in
+// sidecar declared and, when the policy already restricts egress, the control-plane
+// egress a mesh recipe declared. base.core calls render(); the public recipes live in
 // network.libsonnet. This is deliberately NOT a catalog axis — it holds no user
 // callables, only the translation the base needs.
 //
@@ -66,11 +67,16 @@ local k8sRule(dir, peer) =
   (if blocks == [] then {} else { [dir]: blocks })
   + (if ports == [] then {} else { ports: ports });
 
-local kubernetesManifest(name, np, selectorLabels, labels, requiredEgress) =
+local kubernetesManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress) =
   local ingress = [k8sRule('from', p) for p in np.allowFrom] + np.ingress;
   // requiredEgress is already Kubernetes-shaped (a sidecar's apiserver allow),
   // so it unions straight into the egress list.
-  local egress = [k8sRule('to', p) for p in np.allowTo] + np.egress + requiredEgress;
+  local restricted = [k8sRule('to', p) for p in np.allowTo] + np.egress + requiredEgress;
+  // A mesh proxy's control-plane egress joins only a policy that already
+  // restricts egress: on an ingress-only policy it would be the first egress
+  // rule, and the policy would then deny every other destination, DNS included.
+  local restricts = restricted != [] || (np.policyTypes != null && std.member(np.policyTypes, 'Egress'));
+  local egress = restricted + (if restricts then [k8sRule('to', p) for p in meshEgress] else []);
   // A null policyTypes lets Kubernetes infer from the fields present. When the
   // consumer pinned policyTypes and a sidecar's requiredEgress then adds egress,
   // Egress must join or the required rule never takes effect.
@@ -135,10 +141,13 @@ local calicoRequiredEgress(requiredEgress) = std.flattenArrays([
   for rule in requiredEgress
 ]);
 
-local calicoManifest(name, np, selectorLabels, labels, requiredEgress) =
+local calicoManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress) =
   local ingress = std.flattenArrays([calicoRules('source', p) for p in np.allowFrom]);
-  local egress = std.flattenArrays([calicoRules('destination', p) for p in np.allowTo])
-                 + calicoRequiredEgress(requiredEgress);
+  local restricted = std.flattenArrays([calicoRules('destination', p) for p in np.allowTo])
+                     + calicoRequiredEgress(requiredEgress);
+  local restricts = restricted != [] || std.member(std.get(np.extraSpec, 'types', []), 'Egress');
+  local egress = restricted
+                 + (if restricts then std.flattenArrays([calicoRules('destination', p) for p in meshEgress]) else []);
   local types =
     (if ingress != [] then ['Ingress'] else [])
     + (if egress != [] then ['Egress'] else []);
@@ -181,9 +190,12 @@ local ciliumRequiredEgress(requiredEgress) = [
   for rule in requiredEgress
 ];
 
-local ciliumManifest(name, np, selectorLabels, labels, requiredEgress) =
+local ciliumManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress) =
   local ingress = [ciliumRule('from', p) for p in np.allowFrom];
-  local egress = [ciliumRule('to', p) for p in np.allowTo] + ciliumRequiredEgress(requiredEgress);
+  local restricted = [ciliumRule('to', p) for p in np.allowTo] + ciliumRequiredEgress(requiredEgress);
+  local restricts = restricted != []
+                    || std.get(std.get(np.extraSpec, 'enableDefaultDeny', {}), 'egress', false) == true;
+  local egress = restricted + (if restricts then [ciliumRule('to', p) for p in meshEgress] else []);
   {
     apiVersion: 'cilium.io/v2',
     kind: 'CiliumNetworkPolicy',
@@ -197,9 +209,10 @@ local ciliumManifest(name, np, selectorLabels, labels, requiredEgress) =
 
 {
   // render turns a populated config.networkPolicy slot into the manifest for its
-  // variant, unioning the sidecar requiredEgress the base collected.
-  render(name, np, selectorLabels, labels, requiredEgress)::
-    if np.variant == 'calico' then calicoManifest(name, np, selectorLabels, labels, requiredEgress)
-    else if np.variant == 'cilium' then ciliumManifest(name, np, selectorLabels, labels, requiredEgress)
-    else kubernetesManifest(name, np, selectorLabels, labels, requiredEgress),
+  // variant, unioning the sidecar requiredEgress the base collected and the
+  // mesh's control-plane peers (neutral vocabulary, translated per variant).
+  render(name, np, selectorLabels, labels, requiredEgress, meshEgress=[])::
+    if np.variant == 'calico' then calicoManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress)
+    else if np.variant == 'cilium' then ciliumManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress)
+    else kubernetesManifest(name, np, selectorLabels, labels, requiredEgress, meshEgress),
 }

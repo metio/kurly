@@ -508,7 +508,8 @@ local exclusionConflicts(exclusive) = [
       pdb: null,  // { minAvailable, maxUnavailable }
       hpa: null,  // { minReplicas, maxReplicas, targetCPU, targetMemory }
       networkPolicy: null,  // { variant, allowFrom, allowTo, ingress, egress, policyTypes, extraSpec } — see kurly.network
-      // { variant, inject, injectAnnotations, mtls, peerAuthentication } — see
+      // { variant, inject, injectLabels, injectAnnotations, mtls, peerAuthentication,
+      // controlPlane: [neutral allow-list peer, …] } — see
       // kurly.mesh. Null renders nothing: a workload outside a mesh must not
       // carry a policy that only means something inside one.
       mesh: null,
@@ -736,10 +737,16 @@ local exclusionConflicts(exclusive) = [
     // The workload's firewall, rendered by the composed kurly.network variant
     // (Kubernetes/Calico/Cilium) from its neutral allow-list. The variant builder
     // always unions in the requiredEgress a sidecar declared (e.g. apiserver
-    // access), so a consumer's own allow-list cannot cut off a capability.
+    // access), so a consumer's own allow-list cannot cut off a capability, and
+    // adds a mesh's control-plane ports to a policy that restricts egress.
     networkPolicy::
       if this.config.networkPolicy == null then null
-      else networkPolicy.render(this.config.name, this.config.networkPolicy, this.selectorLabels, this.labels, this.config.requiredEgress),
+      else networkPolicy.render(this.config.name,
+                                this.config.networkPolicy,
+                                this.selectorLabels,
+                                this.labels,
+                                this.config.requiredEgress,
+                                if this.config.mesh == null then [] else this.config.mesh.controlPlane),
     // The object that makes a sidecar refuse plaintext. Selects this workload's
     // own pods by the same stable labels the controller does, so it cannot drift
     // onto a neighbour's.
