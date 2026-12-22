@@ -17,6 +17,7 @@ local apps = [
   kurly.daemon('agent', 'ghcr.io/example/agent:1.0.0') + kurly.nodeSelector({ role: 'edge' }),
   kurly.http('stateful-http', 'ghcr.io/example/stateful:1.0.0') + kurly.store('/data', '1Gi') + kurly.recreate() + kurly.config({ 'a.conf': 'x' }),
   kurly.stateful('database', 'ghcr.io/example/database:1.0.0') + kurly.replicas(3) + kurly.store('/data', '1Gi'),
+  kurly.stateful('exposed-db', 'ghcr.io/example/db:1.0.0') + kurly.port(8080) + kurly.store('/data', '1Gi') + kurly.expose.gateway('db.example.com', 'shared'),
   kurly.job('once', 'ghcr.io/example/once:1.0.0') + kurly.args(['run']),
 ];
 

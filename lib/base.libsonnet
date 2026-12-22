@@ -1019,6 +1019,18 @@ local exclusionConflicts(exclusive) = [
       ipFamilyPolicy: this.config.ipFamilyPolicy,
     }),
 
+    // The routable ClusterIP Service named after the workload: `http` on the
+    // servicePort to the named container port, plus the extra ports. The http
+    // kind renders it as its Service; the stateful kind renders it beside its
+    // headless Service when an exposure needs something to route to.
+    clusterService::
+      local cfg = this.config;
+      k.core.v1.service.new(cfg.name, this.selectorLabels, [k.core.v1.servicePort.newNamed('http', cfg.servicePort, 'http')] + this.extraServicePorts)
+      + k.core.v1.service.metadata.withLabels(this.labels)
+      + (if cfg.serviceAnnotations == {} then {} else { metadata+: { annotations: cfg.serviceAnnotations } })
+      + (if cfg.serviceType == null then {} else { spec+: { type: cfg.serviceType } })
+      + { spec+: this.ipFamilySpec },
+
     // The Service ports for the extra ports a workload declares, beside the
     // primary `http` one. Each targets its container port by name, so the two
     // stay in lockstep. A port marked expose=false stays off the Service.
@@ -1168,13 +1180,6 @@ local exclusionConflicts(exclusive) = [
   // service adds a ClusterIP Service in front of the workload's named `http`
   // container port. Composed onto core by the HTTP-facing kind.
   service:: {
-    local this = self,
-    service:
-      local cfg = self.config;
-      k.core.v1.service.new(cfg.name, self.selectorLabels, [k.core.v1.servicePort.newNamed('http', cfg.servicePort, 'http')] + this.extraServicePorts)
-      + k.core.v1.service.metadata.withLabels(self.labels)
-      + (if cfg.serviceAnnotations == {} then {} else { metadata+: { annotations: cfg.serviceAnnotations } })
-      + (if cfg.serviceType == null then {} else { spec+: { type: cfg.serviceType } })
-      + { spec+: this.ipFamilySpec },
+    service: self.clusterService,
   },
 }

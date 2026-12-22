@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: The kurly Authors
 // SPDX-License-Identifier: 0BSD
 
-// expose: routing features composed onto an HTTP workload with `+`. Exposure
+// expose: routing features composed onto a kurly.http or kurly.stateful workload
+// with `+`. Exposure
 // is a separate axis from the workload itself — pick the one recipe matching
 // the cluster's routing API and ownership model:
 //
@@ -43,7 +44,7 @@ local hostList(host) = if std.isArray(host) then host else [host];
 // kurly.worker or kurly.cron is a mistake worth failing loudly on — and claims
 // the shared `exposure` exclusion group so no two can coexist.
 local exposure(name) = {
-  assert std.objectHas(self, 'service') : 'kurly.expose recipes need a workload with a Service — compose them onto kurly.http',
+  assert std.objectHas(self, 'service') : 'kurly.expose recipes need a workload with a Service — compose them onto kurly.http or kurly.stateful',
   config+:: { exclusive+: { exposure+: [name] } },
 };
 

@@ -341,40 +341,40 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
     privileged: d.fn('Removes the container isolation entirely: every capability, every device, and the ability to reconfigure the node. Only for software that cannot do its job otherwise — a CNI programming the dataplane, a security agent reading kernel events — and never for an application. The drop-ALL and no-escalation fields are suppressed alongside it, since a privileged container has neither, and the catalogue reports pss.level privileged.', []) + { kinds: allKinds, group: 'security' },
   },
 
-  // Exposure recipes — a separate axis, composed onto an http workload. All
-  // join the `exposure` exclusion group (one exposure per workload) and require
-  // a Service.
+  // Exposure recipes — a separate axis, composed onto an http or stateful
+  // workload. All join the `exposure` exclusion group (one exposure per workload)
+  // and require a Service.
   expose: {
     ingress: d.fn('Routes the host to the workload through the Ingress API. `host` takes one name or a list of them; an Ingress rule carries one host, so several names become several rules over the same backend.', [
       d.arg('host', d.T.hostname, required=true, example='storefront.example.com', repeatable=true),
       d.arg('ingressClass', d.T.string, example='nginx'),
       d.arg('annotations', d.T.object, default={}, example={ 'cert-manager.io/cluster-issuer': 'letsencrypt' }),
       d.arg('tls', d.T.string, example='storefront-tls'),
-    ]) + { kinds: ['http'], exclusiveGroup: 'exposure', requiresService: true },
+    ]) + { kinds: ['http', 'stateful'], exclusiveGroup: 'exposure', requiresService: true },
     gateway: d.fn('Attaches an HTTPRoute to an existing shared Gateway (the usual platform-team setup). `host` takes one name or a list of them.', [
       d.arg('host', d.T.hostname, required=true, example='storefront.example.com', repeatable=true),
       d.arg('gateway', d.T.string, required=true, example='shared'),
       d.arg('gatewayNamespace', d.T.string),
       d.arg('sectionName', d.T.string),
-    ]) + { kinds: ['http'], exclusiveGroup: 'exposure', requiresService: true },
+    ]) + { kinds: ['http', 'stateful'], exclusiveGroup: 'exposure', requiresService: true },
     listenerSet: d.fn('Attaches an HTTPRoute to an existing ListenerSet (per-tenant listener ownership). `host` takes one name or a list of them.', [
       d.arg('host', d.T.hostname, required=true, example='storefront.example.com', repeatable=true),
       d.arg('listenerSet', d.T.string, required=true, example='tenant-a'),
       d.arg('listenerSetNamespace', d.T.string),
       d.arg('sectionName', d.T.string),
-    ]) + { kinds: ['http'], exclusiveGroup: 'exposure', requiresService: true },
+    ]) + { kinds: ['http', 'stateful'], exclusiveGroup: 'exposure', requiresService: true },
     ownGateway: d.fn('Generates a dedicated Gateway plus the HTTPRoute — for clusters with no shared Gateway to attach to. `host` takes one name or a list of them; a listener publishes one hostname, so several names become several listeners, the first keeping the name that an existing sectionName already selects.', [
       d.arg('host', d.T.hostname, required=true, example='storefront.example.com', repeatable=true),
       d.arg('gatewayClass', d.T.string, required=true, example='istio'),
       d.arg('annotations', d.T.object, default={}, example={ 'service.beta.kubernetes.io/aws-load-balancer-type': 'nlb' }),
       d.arg('tls', d.T.string, example='storefront-tls'),
-    ]) + { kinds: ['http'], exclusiveGroup: 'exposure', requiresService: true },
+    ]) + { kinds: ['http', 'stateful'], exclusiveGroup: 'exposure', requiresService: true },
     ownListenerSet: d.fn("Generates a ListenerSet that adds the workload's own listener to a shared Gateway, plus the HTTPRoute. The Gateway must opt in via spec.allowedListeners. `host` takes one name or a list of them, one listener each.", [
       d.arg('host', d.T.hostname, required=true, example='storefront.example.com', repeatable=true),
       d.arg('gateway', d.T.string, required=true, example='shared'),
       d.arg('gatewayNamespace', d.T.string),
       d.arg('tls', d.T.string, example='storefront-tls'),
-    ]) + { kinds: ['http'], exclusiveGroup: 'exposure', requiresService: true },
+    ]) + { kinds: ['http', 'stateful'], exclusiveGroup: 'exposure', requiresService: true },
     guard: d.fn('Sinks specific path prefixes on the HTTPRoute to a status-responder Service instead of the workload — the portable way to take a path off the public internet (answer 403/404) while the workload stays reachable in-cluster. A modifier composed after a Gateway API exposure, not an exposure itself; a cross-namespace responder needs a ReferenceGrant on that side. Compose it more than once to sink different paths to different responders.', [
       d.arg('paths', d.T.array, required=true, example=['/admin', '/stats']),
       d.arg('service', d.T.string, required=true, example='not-found'),

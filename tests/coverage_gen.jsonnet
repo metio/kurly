@@ -56,9 +56,11 @@ local featureCases = [
 // Service-only modifiers (referenceGrant) render on a bare http.
 local exposeCases = [
   {
-    name: 'expose-' + e.id,
+    name: 'expose-' + e.id + (if kindId == 'http' then '' else '-' + kindId),
     snippet: snippetFor(
-      'http',
+      kindId,
+      // A stateful workload routes to its http port, so it declares one.
+      (if kindId == 'stateful' then ' + kurly.port(8080)' else '') +
       (if std.objectHas(e, 'requiresExposure') && e.requiresExposure
        then " + kurly.expose.gateway('coverage.example.com', 'shared')"
        else '')
@@ -66,6 +68,7 @@ local exposeCases = [
     ),
   }
   for e in catalog.expose
+  for kindId in e.kinds
 ];
 local securityCases = [
   { name: 'security-' + s.id, snippet: snippetFor('http', ' + kurly.security.' + s.id) }

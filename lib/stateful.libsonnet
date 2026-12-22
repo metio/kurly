@@ -5,7 +5,8 @@
 // plus the headless Service that gives each replica a stable DNS name. The store
 // feature renders as a per-pod volumeClaimTemplate here (each replica gets its
 // own PersistentVolumeClaim), not the single shared PVC the Deployment kinds
-// use, so scaling out provisions storage per replica.
+// use, so scaling out provisions storage per replica. Composing an exposure adds an
+// ordinary ClusterIP Service named after the workload for the route to target.
 local base = import './base.libsonnet';
 local k = import './k.libsonnet';
 
@@ -25,6 +26,22 @@ function(name, image)
     assert self.config.headlessService == null :
            'kurly.stateful already renders the headless Service ' + headlessName(self.config.name)
            + '; composing kurly.headlessService would render a second object with that same name. Declare the ports with kurly.port/kurly.extraPort instead.',
+
+    // An exposure routes to a Service named after the workload on its http port.
+    // The headless Service is neither (and some gateways do not resolve a
+    // clusterIP None backend), so an exposure adds an ordinary ClusterIP Service
+    // built from config. It is rendered only then: a Service named after the
+    // workload injects <NAME>_PORT service links into every pod of the namespace.
+    local exposed = std.get(self.config.exclusive, 'exposure', []) != [],
+    assert !exposed || self.config.port != null :
+           'kurly.stateful(' + self.config.name + '): an exposure routes to the http port, and this workload declares none; compose kurly.port(<containerPort>) first',
+    routedService:: if exposed then this.clusterService + k.core.v1.service.metadata.withLabelsMixin({ 'kurly.metio.wtf/service': 'routed' }) else null,
+    ownedManifests:: super.ownedManifests + (if this.routedService == null then [] else [this.routedService]),
+    // Both Services carry the selector labels; the monitor keeps scraping the
+    // headless one alone so no pod is scraped twice.
+    serviceMonitor::
+      if super.serviceMonitor == null || this.routedService == null then super.serviceMonitor
+      else super.serviceMonitor + { spec+: { selector+: { matchExpressions: [{ key: 'kurly.metio.wtf/service', operator: 'DoesNotExist' }] } } },
 
     // The stores' storage is per-pod via volumeClaimTemplates, so there is no
     // single owned PVC to place — drop both handles.
@@ -86,7 +103,8 @@ function(name, image)
       ),
 
     // The headless Service (clusterIP: None) the StatefulSet names, giving each
-    // pod a stable <pod>.<service> DNS record. It carries the http port when the
+    // pod a stable <pod>.<service> DNS record. It carries the http port on the
+    // servicePort when the
     // workload declares one.
     service:
       local cfg = self.config;
@@ -96,7 +114,7 @@ function(name, image)
       k.core.v1.service.new(
         headlessName(cfg.name),
         self.selectorLabels,
-        (if cfg.port == null then [] else [k.core.v1.servicePort.newNamed('http', 80, 'http')]) + self.extraServicePorts,
+        (if cfg.port == null then [] else [k.core.v1.servicePort.newNamed('http', cfg.servicePort, 'http')]) + self.extraServicePorts,
       )
       + k.core.v1.service.metadata.withLabels(self.labels)
       + k.core.v1.service.spec.withClusterIP('None')
