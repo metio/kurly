@@ -27,6 +27,8 @@
              :description "conftest Rego policy, pluto and kubesec"}
             "check-tests" {:run ["bash" "-euo" "pipefail" "scripts/check-tests.sh"]
              :description "Assertion suite and the requiresService negative check"}
+            "check-bollwerk" {:run ["bash" "-euo" "pipefail" "scripts/check-bollwerk.sh"]
+             :description "Ask a kind cluster whether bollwerk's rules fire on the manifests they name"}
             "gen-architectures" {:run ["bash" "-euo" "pipefail" "scripts/gen-architectures.sh"]
              :description "Derive each image's CPU architectures from the registry"}
             "gen-bsi" {:run ["bash" "-euo" "pipefail" "scripts/gen-bsi.sh"]

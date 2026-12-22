@@ -58,6 +58,12 @@ jobs:
         env:
           KURLY_BSI_CHECK: '1'
         run: gen-bsi
+      # gen-bsi compares verdicts on the catalogue, which exercises a rule only
+      # where some stage happens to trip it. This asks each rule directly, with a
+      # case that must warn and one that must not.
+      - name: Bollwerk rules fire on what they name
+        if: success() || failure()
+        run: check-bollwerk
   changes:
     name: Which workloads changed?
     runs-on: ubuntu-latest
