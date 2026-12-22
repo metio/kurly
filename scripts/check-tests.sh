@@ -409,3 +409,7 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# The catalogue generators that ask the network carry, from one run to the
+# next, exactly the answers they did not ask for again; exercised against stubs.
+bash scripts/check-generator-carry.sh
