@@ -10,19 +10,66 @@
 local k = import './k.libsonnet';
 local networkPolicy = import './networkpolicy.libsonnet';
 
-// A volume name derived from a mount path: '/var/lib/tik' -> 'var-lib-tik'.
-// Keeps generated volume names DNS-1123 and unique per distinct mount path: every
-// character a volume name may not carry (a dot in '/etc/clickhouse-server/users.d',
-// an upper-case letter, an underscore) collapses to the same separator the path
-// separator does, and leading/trailing separators are trimmed.
+// A volume name derived from a mount path or a Secret name: '/var/lib/tik' ->
+// 'var-lib-tik'. The result is always a DNS-1123 label: every character a label
+// may not carry (a dot in '/etc/clickhouse-server/users.d', an upper-case letter,
+// an underscore) collapses to the same separator the path separator does, and
+// leading/trailing separators are trimmed. A name that is already a label comes
+// back unchanged. One that sanitises to nothing ('/') or past 63 characters gets
+// a hash suffix of the UNSANITISED input, so inputs differing only in characters
+// the sanitising erases ('/a.b', '/a-b') still differ wherever a suffix applies;
+// where none does, the whole-set resolution in base.core keeps them apart.
+local hashSuffix(raw) = std.substr(std.md5(raw), 0, 8);
+local boundLabel(name, raw) =
+  std.rstripChars(std.substr(name, 0, 54), '-') + '-' + hashSuffix(raw);
 local volumeName(path) =
   local safe = 'abcdefghijklmnopqrstuvwxyz0123456789-';
-  local sanitized = std.join('', [
+  local sanitized = std.stripChars(std.join('', [
     local lower = std.asciiLower(c);
     if std.member(safe, lower) then lower else '-'
     for c in std.stringChars(path)
-  ]);
-  std.stripChars(sanitized, '-');
+  ]), '-');
+  if sanitized == '' then 'v-' + hashSuffix(path)
+  else if std.length(sanitized) > 63 then boundLabel(sanitized, path)
+  else sanitized;
+
+// The volume name of the i-th store. The first keeps the historical 'store';
+// additional ones are named after their mount path. Shared by the pod's mounts
+// and a StatefulSet's volumeClaimTemplates, whose names are immutable PVC
+// identity and must never drift from the mounts that reference them.
+local storeVolumeName(i, mountPath) = if i == 0 then 'store' else volumeName(mountPath);
+
+// Resolves the name of every pod volume from the whole set at once, so a volume
+// of one source can never silently replace a volume of another. Each entry is
+// { source, key, preferred, fixed, paths }: `preferred` is the name the volume
+// would take alone, `fixed` marks the store and config volumes, whose names are
+// PVC and ConfigMap identity and hand-written init mounts rely on. Entries are
+// walked in an order that depends only on the set (never on compose order):
+// store, config, secret, scratch, serviceAccountToken, hostPath, then by key. An
+// entry whose preferred name is free keeps it, so a render without a collision
+// names every volume exactly as it would alone. A colliding derived volume is
+// renamed with a hash of its identity; two fixed volumes colliding fail the
+// render, since renaming either would move a claim.
+local sourceRank = { store: 0, config: 1, secret: 2, scratch: 3, serviceAccountToken: 4, hostPath: 5 };
+local resolveVolumeNames(entries) =
+  local id(e) = e.source + ':' + e.key;
+  local sorted = std.sort(entries, function(e) '%d:%s' % [sourceRank[e.source], e.key]);
+  local walked = std.foldl(
+    function(acc, e)
+      if !std.objectHas(acc.taken, e.preferred) then
+        acc { taken+: { [e.preferred]: e }, names+: { [id(e)]: e.preferred } }
+      else if e.fixed then
+        error 'kurly: the volumes for %s and %s would both be named %s; give one of them a different mount path'
+              % [std.join(', ', acc.taken[e.preferred].paths), std.join(', ', e.paths), e.preferred]
+      else
+        local renamed = boundLabel(e.preferred, id(e));
+        acc { taken+: { [renamed]: e }, names+: { [id(e)]: renamed } },
+    sorted,
+    { taken: {}, names: {} }
+  );
+  local names = std.objectValues(walked.names);
+  assert std.length(std.set(names)) == std.length(names) : 'kurly: volume names collide after resolution: %s' % [names];
+  walked.names;
 
 // The PersistentVolumeClaim backing a store, and the ConfigMap holding a
 // workload's config files, are written as plain manifests (like the expose
@@ -332,11 +379,12 @@ local exclusionConflicts(exclusive) = [
 {
   // Exposed so the StatefulSet path renders a store's PVC metadata by the same
   // rule as the Deployment path — the two drifted, and the annotations silently
-  // stopped at the volumeClaimTemplate. volumeName is exposed for the same reason:
-  // the StatefulSet names each volumeClaimTemplate by the same rule the pod's
-  // store volume is named, so mounts and templates stay in lockstep.
+  // stopped at the volumeClaimTemplate. storeVolumeName is exposed for the same
+  // reason: the StatefulSet names each volumeClaimTemplate by the same rule the
+  // pod's store volume is named, so mounts and templates stay in lockstep.
   storeAnnotations:: storeAnnotations,
   volumeName:: volumeName,
+  storeVolumeName:: storeVolumeName,
 
   // core carries everything common to all workload kinds.
   core(name, image):: {
@@ -617,16 +665,62 @@ local exclusionConflicts(exclusive) = [
     // The volume/mount plumbing, computed once from config so the container
     // (mounts) and the pod template (volumes) stay in lockstep, and the owned
     // PVC/ConfigMap surface as manifests. Every source contributes a matching
-    // (volume, mount) pair keyed on the same name.
+    // (volume, mount) pair keyed on a name resolveVolumeNames chose from the
+    // whole set, so no source can replace another's volume by sharing its name.
     // A workload may compose kurly.store more than once — a distinct PVC per mount.
     // The FIRST store keeps the historical names (volume 'store', PVC '<name>-store')
     // so existing single-store workloads render byte-identically; additional stores
     // are named after their mount path, both for the volume and the PVC.
     local storeName = this.config.name + '-store',
-    local storeVol(i, s) = if i == 0 then 'store' else volumeName(s.mountPath),
+    local storeVol(i, s) = storeVolumeName(i, s.mountPath),
     local storePvc(i, s) = this.config.name + '-' + storeVol(i, s),
     local storeIndexes = std.range(0, std.length(this.config.stores) - 1),
     local configName = this.config.name + '-config',
+
+    // Within a source a volume is unique per key — one per Secret, one per mount
+    // path — so re-declaring one overrides it and one Secret at two paths stays
+    // one volume.
+    local secretsU = dedupeLast(this.config.secretMounts, function(m) m.secretName),
+    local scratchU = dedupeLast(this.config.scratch, function(s) s.mountPath),
+    local tokensU = dedupeLast(this.config.serviceAccountTokens, function(t) t.mountPath),
+    local hostPathsU = dedupeLast(this.config.hostPaths, function(h) h.mountPath),
+    local resolved = resolveVolumeNames(
+      [
+        { source: 'store', key: '%d' % i, preferred: storeVol(i, this.config.stores[i]), fixed: true, paths: [this.config.stores[i].mountPath] }
+        for i in storeIndexes
+      ]
+      + (
+        if this.config.configFiles == null then []
+        else [{ source: 'config', key: 'config', preferred: 'config', fixed: true, paths: [this.config.configFiles.mountPath] }]
+      )
+      + [
+        {
+          source: 'secret',
+          key: s.secretName,
+          preferred: volumeName(s.secretName),
+          fixed: false,
+          paths: [m.mountPath for m in this.config.secretMounts if m.secretName == s.secretName],
+        }
+        for s in secretsU
+      ]
+      + [{ source: 'scratch', key: s.mountPath, preferred: volumeName(s.mountPath), fixed: false, paths: [s.mountPath] } for s in scratchU]
+      + [{ source: 'serviceAccountToken', key: t.mountPath, preferred: volumeName(t.mountPath), fixed: false, paths: [t.mountPath] } for t in tokensU]
+      + [{ source: 'hostPath', key: h.mountPath, preferred: volumeName(h.mountPath), fixed: false, paths: [h.mountPath] } for h in hostPathsU]
+    ),
+    local nameOf(source, key) = resolved[source + ':' + key],
+
+    // The resolved name of every volume kurly derives, for a stage whose init
+    // container or sidecar mounts one of the workload's own volumes by hand:
+    // `app.volumeNames.secret[secretName]` names the Secret's volume exactly as
+    // the pod does, whatever the Secret is called and whatever it sits beside.
+    volumeNames:: {
+      store: [nameOf('store', '%d' % i) for i in storeIndexes],
+      config: if this.config.configFiles == null then null else nameOf('config', 'config'),
+      secret: { [s.secretName]: nameOf('secret', s.secretName) for s in secretsU },
+      scratch: { [s.mountPath]: nameOf('scratch', s.mountPath) for s in scratchU },
+      serviceAccountToken: { [t.mountPath]: nameOf('serviceAccountToken', t.mountPath) for t in tokensU },
+      hostPath: { [h.mountPath]: nameOf('hostPath', h.mountPath) for h in hostPathsU },
+    },
 
     // Mounts are unique per mountPath, so re-declaring one the workload already
     // has overrides it rather than colliding with it. Mounting the same Secret at
@@ -634,14 +728,14 @@ local exclusionConflicts(exclusive) = [
     volumeMounts::
       local cfg = this.config;
       dedupeLast(
-        [{ name: storeVol(i, cfg.stores[i]), mountPath: cfg.stores[i].mountPath } for i in storeIndexes]
+        [{ name: nameOf('store', '%d' % i), mountPath: cfg.stores[i].mountPath } for i in storeIndexes]
         + (
           if cfg.configFiles == null then []
           // subPath: one mount per file at mountPath/<filename>, so the files land
           // inside the target directory without shadowing what the image put there.
           else if std.get(cfg.configFiles, 'subPath', false) then [
             {
-              name: 'config',
+              name: nameOf('config', 'config'),
               mountPath: std.rstripChars(cfg.configFiles.mountPath, '/') + '/' + fname,
               subPath: fname,
               readOnly: true,
@@ -649,24 +743,24 @@ local exclusionConflicts(exclusive) = [
             for fname in std.objectFields(cfg.configFiles.files)
           ]
           // default: mount the whole ConfigMap as a directory.
-          else [{ name: 'config', mountPath: cfg.configFiles.mountPath, readOnly: true }]
+          else [{ name: nameOf('config', 'config'), mountPath: cfg.configFiles.mountPath, readOnly: true }]
         )
         + [
           // A subPath entry mounts ONE key as a file at mountPath; without it the
           // whole Secret mounts as a directory there.
           std.prune({
-            name: m.secretName,
+            name: nameOf('secret', m.secretName),
             mountPath: m.mountPath,
             readOnly: m.readOnly,
             subPath: std.get(m, 'subPath', null),
           })
           for m in cfg.secretMounts
         ]
-        + [{ name: volumeName(s.mountPath), mountPath: s.mountPath } for s in cfg.scratch]
-        + [{ name: volumeName(t.mountPath), mountPath: t.mountPath, readOnly: true } for t in cfg.serviceAccountTokens]
+        + [{ name: nameOf('scratch', s.mountPath), mountPath: s.mountPath } for s in cfg.scratch]
+        + [{ name: nameOf('serviceAccountToken', t.mountPath), mountPath: t.mountPath, readOnly: true } for t in cfg.serviceAccountTokens]
         + [
           std.prune({
-            name: volumeName(h.mountPath),
+            name: nameOf('hostPath', h.mountPath),
             mountPath: h.mountPath,
             readOnly: if h.readOnly then true else null,
           })
@@ -675,47 +769,43 @@ local exclusionConflicts(exclusive) = [
         function(m) m.mountPath
       ),
 
-    // Volumes are unique per name, for the same reason.
+    // One volume per resolved name, already unique across sources.
     volumes::
-      local cfg = this.config;
-      dedupeLast(
-        [{ name: storeVol(i, cfg.stores[i]), persistentVolumeClaim: { claimName: storePvc(i, cfg.stores[i]) } } for i in storeIndexes]
-        + (if cfg.configFiles == null then [] else [{ name: 'config', configMap: { name: configName } }])
-        + [
-          { name: m.secretName, secret: std.prune({
-            secretName: m.secretName,
-            optional: if m.optional then true else null,
-            defaultMode: m.defaultMode,
-          }) }
-          for m in cfg.secretMounts
-        ]
-        + [
-          { name: volumeName(s.mountPath), emptyDir: (if s.sizeLimit == null then {} else { sizeLimit: s.sizeLimit }) }
-          for s in cfg.scratch
-        ]
-        + [
-          // The kubelet requests this token for the pod's own ServiceAccount and
-          // rotates it before it expires, independently of
-          // automountServiceAccountToken, which governs only the apiserver token.
-          {
-            name: volumeName(t.mountPath),
-            projected: { sources: [{ serviceAccountToken: {
-              audience: t.audience,
-              expirationSeconds: t.expirationSeconds,
-              path: t.path,
-            } }] },
-          }
-          for t in cfg.serviceAccountTokens
-        ]
-        + [
-          // `type` is not decoration: without it the kubelet creates whatever is
-          // missing, so a typo in the path silently produces an empty directory
-          // and the agent reads nothing rather than failing.
-          { name: volumeName(h.mountPath), hostPath: std.prune({ path: h.path, type: h.type }) }
-          for h in cfg.hostPaths
-        ],
-        function(v) v.name
-      ),
+      [{ name: nameOf('store', '%d' % i), persistentVolumeClaim: { claimName: storePvc(i, this.config.stores[i]) } } for i in storeIndexes]
+      + (if this.config.configFiles == null then [] else [{ name: nameOf('config', 'config'), configMap: { name: configName } }])
+      + [
+        { name: nameOf('secret', m.secretName), secret: std.prune({
+          secretName: m.secretName,
+          optional: if m.optional then true else null,
+          defaultMode: m.defaultMode,
+        }) }
+        for m in secretsU
+      ]
+      + [
+        { name: nameOf('scratch', s.mountPath), emptyDir: (if s.sizeLimit == null then {} else { sizeLimit: s.sizeLimit }) }
+        for s in scratchU
+      ]
+      + [
+        // The kubelet requests this token for the pod's own ServiceAccount and
+        // rotates it before it expires, independently of
+        // automountServiceAccountToken, which governs only the apiserver token.
+        {
+          name: nameOf('serviceAccountToken', t.mountPath),
+          projected: { sources: [{ serviceAccountToken: {
+            audience: t.audience,
+            expirationSeconds: t.expirationSeconds,
+            path: t.path,
+          } }] },
+        }
+        for t in tokensU
+      ]
+      + [
+        // `type` is not decoration: without it the kubelet creates whatever is
+        // missing, so a typo in the path silently produces an empty directory
+        // and the agent reads nothing rather than failing.
+        { name: nameOf('hostPath', h.mountPath), hostPath: std.prune({ path: h.path, type: h.type }) }
+        for h in hostPathsU
+      ],
 
     // The manifests a workload owns beyond its pod controller, exposed as named
     // handles so an author can place each into a stage: the store's PVC and the

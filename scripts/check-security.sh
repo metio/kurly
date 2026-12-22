@@ -130,6 +130,29 @@ conftest test --policy policy "$badimage/port-tagged.json" >/dev/null \
   || { echo "::error::a tagged image on a registry with a port was refused" >&2; exit 1; }
 echo "the guards fire on init containers and on a port-only image reference"
 
+# Prove the volume-name rules bite: a volume name that is not a DNS label, two
+# volumes sharing one name, and an init container mounting a volume the pod does
+# not declare must each FAIL the policy.
+echo "== the volume-name guards fire on invalid, duplicate and dangling names =="
+badvolume="$(mktemp -d)"
+trap 'rm -rf "$workdir" "$badpair" "$badsecret" "$badimage" "$badvolume"' EXIT
+pod() { # <volumes> <init volumeMounts>
+  printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"probe","labels":{"app.kubernetes.io/managed-by":"kurly"}},"spec":{"selector":{"matchLabels":{"name":"probe"}},"template":{"spec":{"volumes":[%s],"initContainers":[{"name":"init","image":"docker.io/library/busybox:1.37","resources":{"limits":{"memory":"64Mi"}},"volumeMounts":[%s]}],"containers":[%s]}}}}' "$1" "$2" "$ok"
+}
+pod '{"name":"tls.example","secret":{"secretName":"tls.example"}}' '' > "$badvolume/dotted.json"
+pod '{"name":"store","emptyDir":{}},{"name":"store","persistentVolumeClaim":{"claimName":"probe-store"}}' '' > "$badvolume/duplicate.json"
+pod '{"name":"store","emptyDir":{}}' '{"name":"gone","mountPath":"/x"}' > "$badvolume/dangling.json"
+pod '{"name":"store","emptyDir":{}}' '{"name":"store","mountPath":"/x"}' > "$badvolume/sound.json"
+for bad in dotted duplicate dangling; do
+  if conftest test --policy policy "$badvolume/$bad.json" >/dev/null 2>&1; then
+    echo "::error::volume-name guard passed the $bad fixture" >&2
+    exit 1
+  fi
+done
+conftest test --policy policy "$badvolume/sound.json" >/dev/null \
+  || { echo "::error::a pod with a sound volume and init mount was refused" >&2; exit 1; }
+echo "the guards fire on invalid, duplicate and dangling volume names"
+
 echo "== pluto (removed / deprecated APIs) =="
 pluto detect-files --directory "$mandir" --target-versions k8s=v1.31.0
 

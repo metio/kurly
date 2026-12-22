@@ -1660,9 +1660,9 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
   secrets_sanitising_alike_stay_apart_in_any_order: std.assertEqual(
     local names(app) = local pod = podOf(app); [volumeAt(pod, '/x').secret.secretName, volumeAt(pod, '/x').name, volumeAt(pod, '/y').name, distinctNames(pod), std.length(pod.volumes)];
     local w = kurly.worker('w', 'img:1');
-    local ab = names(w + kurly.secretMount('a.b', '/x') + kurly.secretMount('a-b', '/y'));
-    local ba = names(w + kurly.secretMount('a-b', '/y') + kurly.secretMount('a.b', '/x'));
-    [ab == ba, ab[0], ab[3], ab[4], ab[1] != ab[2], isLabel(ab[1]), isLabel(ab[2])],
+    local forward = names(w + kurly.secretMount('a.b', '/x') + kurly.secretMount('a-b', '/y'));
+    local backward = names(w + kurly.secretMount('a-b', '/y') + kurly.secretMount('a.b', '/x'));
+    [forward == backward, forward[0], forward[3], forward[4], forward[1] != forward[2], isLabel(forward[1]), isLabel(forward[2])],
     [true, 'a.b', true, 2, true, true, true]
   ),
   long_and_empty_names_are_bounded_labels: std.assertEqual(

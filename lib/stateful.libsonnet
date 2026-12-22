@@ -46,7 +46,7 @@ function(name, image)
         + { containers: containers };
       // The first store keeps the historical template name 'store'; additional
       // stores are named after their mount path, matching the pod's mount names.
-      local storeVol(i, s) = if i == 0 then 'store' else base.volumeName(s.mountPath);
+      local storeVol(i, s) = base.storeVolumeName(i, s.mountPath);
       local volumeClaimTemplates = [
         {
           // Annotations reach the claim here exactly as they do on the Deployment

@@ -83,12 +83,34 @@ deny contains msg if {
 	msg := sprintf("%s/%s selector matchLabels has the volatile key %q — selectors must stay stable", [input.kind, input.metadata.name, key])
 }
 
-# A mounted volume and its container mount agree on the volume name, so a rename
-# can never leave a mount dangling.
+# Every pod volume name is a DNS-1123 label. The apiserver refuses anything
+# else, and kubeconform checks no pattern on the field, so this is the only
+# gate that sees a dotted Secret name leak into a volume name.
 deny contains msg if {
-	input.kind in {"Deployment", "DaemonSet"}
-	volume_names := {v.name | some v in object.get(input.spec.template.spec, "volumes", [])}
-	some container in input.spec.template.spec.containers
+	spec := pod_spec(input)
+	some volume in object.get(spec, "volumes", [])
+	not regex.match(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`, volume.name)
+	msg := sprintf("%s/%s volume %q is not a DNS-1123 label", [input.kind, input.metadata.name, volume.name])
+}
+
+# No two volumes of one pod share a name, so no volume can stand in for another.
+deny contains msg if {
+	spec := pod_spec(input)
+	volumes := object.get(spec, "volumes", [])
+	some i, j
+	i < j
+	volumes[i].name == volumes[j].name
+	msg := sprintf("%s/%s declares the volume %q twice", [input.kind, input.metadata.name, volumes[i].name])
+}
+
+# A mounted volume and its container mount agree on the volume name, so a rename
+# can never leave a mount dangling — in an init, regular or ephemeral container
+# alike. A StatefulSet's claim templates are volumes its pods mount too.
+deny contains msg if {
+	spec := pod_spec(input)
+	templates := {t.metadata.name | input.kind == "StatefulSet"; some t in object.get(input.spec, "volumeClaimTemplates", [])}
+	volume_names := {v.name | some v in object.get(spec, "volumes", [])} | templates
+	some container in containers(input)
 	some mount in object.get(container, "volumeMounts", [])
 	not mount.name in volume_names
 	msg := sprintf("%s/%s container %q mounts %q, which has no matching volume", [input.kind, input.metadata.name, container.name, mount.name])

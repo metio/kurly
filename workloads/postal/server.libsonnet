@@ -115,14 +115,19 @@ function(
   // Postal migrates nothing on start: the schema is created by `postal
   // initialize`, which is idempotent, so it runs before every start and brings a
   // fresh database up without a manual step.
-  + kurly.initContainer({
-    name: 'initialize',
-    image: image,
-    args: ['postal', 'initialize'],
-    envFrom: [{ secretRef: { name: secretName } }],
-    env: [{ name: k, value: baseEnv[k] } for k in std.objectFields(baseEnv)],
-    volumeMounts: [{ name: secretName, mountPath: '/secrets', readOnly: true }],
-  })
+  // The init container mounts the Secret volume by the name the pod gives it,
+  // which differs from the Secret's own name wherever that is not a DNS label.
+  + {
+    local app = self,
+    config+:: { initContainers+: [{
+      name: 'initialize',
+      image: image,
+      args: ['postal', 'initialize'],
+      envFrom: [{ secretRef: { name: secretName } }],
+      env: [{ name: k, value: baseEnv[k] } for k in std.objectFields(baseEnv)],
+      volumeMounts: [{ name: app.volumeNames.secret[secretName], mountPath: '/secrets', readOnly: true }],
+    }] },
+  }
   // Probe by connection: every path the web server answers redirects to the login
   // when signed out, and the login itself is served under the configured
   // webHostname — a probe following either starts failing on a configuration

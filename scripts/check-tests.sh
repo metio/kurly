@@ -146,7 +146,7 @@ for stage in "${stages[@]}"; do
         + k.runAs(1000700000)),
       ipfam: k.list(app + k.ipFamilies(['IPv6'], 'SingleStack')),
       storeOverride: (if std.length(app.config.stores) > 0
-        then k.list(app + k.store(app.config.stores[0].mountPath, '7Gi', storageClass='kurly-test-class')) else null),
+        then k.list(app + { config+:: { stores: [super.stores[0] { size: '7Gi', storageClass: 'kurly-test-class' }] + super.stores[1:] } }) else null),
     } else {})
   ),"
 done
@@ -204,8 +204,10 @@ check_stage() {
 
   # Every workload that renders a PVC must let a consumer choose its storage class
   # (classes differ per cluster). A kurly.store PVC is re-rendered with the class
-  # overridden in the batch (storeOverride); a custom resource that renders a PVC
-  # another way is re-rendered here through its own storageClass parameter.
+  # overridden in the batch (storeOverride), by replacing the first store's class
+  # in config: a second kurly.store at the same path would add a claim rather than
+  # override one. A custom resource that renders a PVC another way is re-rendered
+  # here through its own storageClass parameter.
   if [ "$(printf '%s' "$default" | jq '([.. | objects | select(.kind? == "PersistentVolumeClaim")] | length) + ([.. | objects | select(has("volumeClaimTemplates")) | .volumeClaimTemplates[]?] | length) + ([.. | objects | select(has("storage") and (.storage | type == "object") and (.storage | has("size")))] | length)')" != "0" ]; then
     over="$(jq -c '.storeOverride' "$blob")"
     if [ "$over" = "null" ]; then

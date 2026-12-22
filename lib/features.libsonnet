@@ -256,6 +256,16 @@
   // mount path, for an app that keeps data in several directories. The first store
   // keeps the historical names (volume 'store', PVC '<name>-store'); the rest are
   // named after their mount path.
+  //
+  // Every volume these features add is named from the whole set at once: a name
+  // that is free is kept, so a workload renders its volumes as each would be named
+  // alone; a scratch, Secret, token or hostPath volume whose name another volume
+  // already holds is renamed with a hash suffix, and the store and config volumes
+  // are never renamed. Two stores (or a store and the config bundle) that would
+  // share a name fail the render, since the name is the claim's identity. A stage
+  // mounting one of its own volumes by hand in an init container or sidecar reads
+  // the name from the composed app's `volumeNames` (e.g.
+  // `app.volumeNames.secret[secretName]`) rather than restating it.
   store(mountPath, size, accessModes=['ReadWriteOnce'], storageClass=null, selector={}, annotations={}):: {
     config+:: {
       stores+: [{
@@ -281,6 +291,8 @@
   },
   // Mounts a Secret the consumer provides. By default the whole Secret mounts as a
   // DIRECTORY at mountPath, replacing whatever the image put there.
+  // Its volume is named after the Secret, sanitised to a DNS label (a dotted
+  // `tls.example` mounts as volume `tls-example`).
   //
   // `subPath` names ONE key and mounts it as a single FILE at mountPath, leaving
   // the directory around it intact — the same shape kurly.config offers, and
