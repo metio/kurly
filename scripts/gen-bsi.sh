@@ -33,7 +33,12 @@ set -euo pipefail
 # and CI, and the drift check would fail on nothing but which one ran it.
 export LC_ALL=C
 
-out=catalog/bsi.gen.libsonnet
+# KURLY_BSI_OUT, KURLY_BSI_STAGES and KURLY_BSI_SETTLE exist for the test in
+# scripts/check-tests.sh, which drives one stage through a stub kubectl: where
+# the file is written, which `<id>/<stage>` keys are asked (space-separated, all
+# when unset), and how long the bindings are given to take effect.
+out="${KURLY_BSI_OUT:-catalog/bsi.gen.libsonnet}"
+stages="${KURLY_BSI_STAGES:-}"
 ns=bsi-probe
 
 # The policies are cluster-scoped, so this must never run against a cluster
@@ -105,7 +110,7 @@ export inScopeKinds
 
 # A binding is not enforced the instant it lands; give the API server a moment to
 # pick the set up before trusting a verdict.
-sleep 10
+sleep "${KURLY_BSI_SETTLE:-10}"
 
 echo "== asking the API server about every stage =="
 judged=0
@@ -128,6 +133,9 @@ for dir in workloads/*/; do
   for file in "$dir"*.libsonnet; do
     [ -f "$file" ] || continue
     stage="$(basename "$file" .libsonnet)"
+    if [ -n "$stages" ]; then
+      case " $stages " in *" ${id}/${stage} "*) ;; *) continue ;; esac
+    fi
     render="${work}/render.json"
     # The stage exactly as a consumer renders it. It used to be composed with
     # k.hostUsers() — the relaxation the smoke scenarios need because kind
