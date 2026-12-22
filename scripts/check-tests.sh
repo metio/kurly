@@ -409,3 +409,7 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# gen-signatures runs its stages in parallel workers; this drives it offline
+# with stubbed cosign and openssl and checks the file it writes.
+bash scripts/check-signatures-sweep.sh
