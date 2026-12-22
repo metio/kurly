@@ -25,12 +25,16 @@ set -uo pipefail
 OUT="$1"
 shift
 mkdir -p "$OUT"
+# shellcheck source=hack/smoke/deep/operator-pods.sh
+. "$(dirname "$0")/operator-pods.sh"
 # Run from the repository root, like the other deep scenarios.
 cd "$(dirname "$0")/../../.." || exit 1
 
 # How long to wait for an operator to turn a CR into pods. Operators reconcile on
 # their own schedule and some pull a large image first.
 POD_WAIT=${POD_WAIT:-300}
+# How long the operator may keep changing its pod set once the first pod exists.
+POD_SETTLE=${POD_SETTLE:-600}
 
 measure_one() {
   local key="$1" w="${1%%/*}" st="${1##*/}"
@@ -70,47 +74,51 @@ measure_one() {
     return 0
   fi
 
-  # Wait for the operator to produce pods.
-  local n=0 pods=""
-  while [ "$n" -lt "$POD_WAIT" ]; do
-    pods="$(kubectl -n "$ns" get pods -o name 2>/dev/null)"
-    [ -n "$pods" ] && break
-    sleep 5
-    n=$((n + 5))
-  done
-  if [ -z "$pods" ]; then
+  # Wait for the operator's pod set to settle; every pod seen on the way is kept.
+  local snap="$OUT/.snap-${w}-${st}.json" rc=0
+  kurly::operator_pods "$ns" "$snap" || rc=$?
+  if [ "$rc" = 1 ]; then
     printf '{"stage":"%s","verdict":"no-pods"}\n' "$key" >"$res"
     echo "  ${key}: no-pods (operator created none within ${POD_WAIT}s)"
     kubectl delete namespace "$ns" --ignore-not-found --wait=false >/dev/null 2>&1
     return 0
   fi
+  if [ "$rc" = 2 ]; then
+    # Not "measured", so the ledger carries the committed entry over.
+    printf '{"stage":"%s","verdict":"unsettled","pods":%d}\n' "$key" "$(jq 'length' "$snap")" >"$res"
+    echo "  ${key}: unsettled (pod set still changing after ${POD_SETTLE}s)"
+    case "$ns" in kurly-cr-*) kubectl delete namespace "$ns" --ignore-not-found --wait=false >/dev/null 2>&1 ;; esac
+    return 0
+  fi
 
   # Re-submit each operator-made pod as a dry-run CREATE, under a name of its
   # own so it cannot collide with the live one, and collect what the policies
-  # say. Everything the API server fills in is stripped: a pod carrying status,
-  # nodeName or a resourceVersion is rejected as invalid before any policy sees
-  # it, and that rejection is not a verdict.
-  local warnings="" pod
-  for pod in $pods; do
+  # say. The pods come from the snapshot, so one the operator has since deleted
+  # is judged too. Everything the API server fills in is stripped: a pod carrying
+  # status, nodeName or a resourceVersion is rejected as invalid before any
+  # policy sees it, and that rejection is not a verdict.
+  local warnings="" submitted=0 pod
+  while IFS= read -r pod; do
     local spec="$OUT/.pod.json"
-    kubectl -n "$ns" get "$pod" -o json 2>/dev/null \
-      | jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp,
-                .metadata.ownerReferences, .metadata.generateName, .metadata.managedFields,
-                .metadata.annotations, .metadata.labels, .spec.nodeName, .spec.tolerations,
-                .spec.volumes, .spec.containers[].volumeMounts, .spec.initContainers[]?.volumeMounts)
-             | .metadata.name = "bsi-probe"' >"$spec" 2>/dev/null
+    jq 'del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp,
+            .metadata.ownerReferences, .metadata.generateName, .metadata.managedFields,
+            .metadata.annotations, .metadata.labels, .spec.nodeName, .spec.tolerations,
+            .spec.volumes, .spec.containers[].volumeMounts, .spec.initContainers[]?.volumeMounts)
+         | .metadata.name = "bsi-probe"' <<<"$pod" >"$spec" 2>/dev/null
     [ -s "$spec" ] || continue
+    submitted=$((submitted + 1))
     warnings="${warnings}$(kubectl apply --namespace="$ns" --dry-run=server --filename="$spec" 2>&1 >/dev/null || true)"$'\n'
-  done
+  done < <(jq -c '.[]' "$snap")
 
-  local names
-  names="$(grep -oP "ValidatingAdmissionPolicy '\K[^']+" <<<"$warnings" | sort -u | paste -sd' ' - || true)"
+  local names pods
+  names="$(grep -o "ValidatingAdmissionPolicy '[^']*'" <<<"$warnings" | cut -d"'" -f2 | sort -u | paste -sd' ' - || true)"
+  pods="$(jq -c '[.[].metadata.name] | sort' "$snap")"
   local list=""
   local p
   for p in $names; do list="${list:+$list,}\"${p}\""; done
-  printf '{"stage":"%s","verdict":"measured","pods":%d,"violates":[%s]}\n' \
-    "$key" "$(printf '%s\n' "$pods" | grep -c .)" "$list" >"$res"
-  echo "  ${key}: measured — $(printf '%s\n' "$pods" | grep -c .) pod(s), violates: ${names:-none}"
+  printf '{"stage":"%s","verdict":"measured","pods":%d,"names":%s,"violates":[%s]}\n' \
+    "$key" "$submitted" "$pods" "$list" >"$res"
+  echo "  ${key}: measured — ${submitted} pod(s), violates: ${names:-none}"
   # Only a namespace this run created is torn down; a stage's own namespace
   # (monitoring) may hold things that were there first.
   case "$ns" in kurly-cr-*) kubectl delete namespace "$ns" --ignore-not-found --wait=false >/dev/null 2>&1 ;; esac

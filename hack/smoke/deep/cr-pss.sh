@@ -34,9 +34,12 @@ set -uo pipefail
 OUT="$1"
 shift
 mkdir -p "$OUT"
+# shellcheck source=hack/smoke/deep/operator-pods.sh
+. "$(dirname "$0")/operator-pods.sh"
 cd "$(dirname "$0")/../../.." || exit 1
 
 POD_WAIT=${POD_WAIT:-300}
+POD_SETTLE=${POD_SETTLE:-600}
 
 measure_one() {
   local key="$1" w="${1%%/*}" st="${1##*/}"
@@ -75,26 +78,28 @@ measure_one() {
     return 0
   fi
 
-  local n=0 pods=""
-  while [ "$n" -lt "$POD_WAIT" ]; do
-    pods="$(kubectl -n "$ns" get pods -o name 2>/dev/null)"
-    [ -n "$pods" ] && break
-    sleep 5
-    n=$((n + 5))
-  done
-  if [ -z "$pods" ]; then
+  # Every pod the operator ran, once its pod set settled, exactly as stored. The
+  # whole set is evaluated together and the verdict is the WEAKEST of them: a
+  # workload's security is the security of its worst pod, and reporting the best
+  # one would be picking the answer we liked.
+  local specs="$OUT/.pods-${w}-${st}.json" snap="$OUT/.snap-${w}-${st}.json" rc=0
+  kurly::operator_pods "$ns" "$snap" || rc=$?
+  if [ "$rc" = 1 ]; then
     printf '{"stage":"%s","verdict":"no-pods"}\n' "$key" >"$res"
     echo "  ${key}: no-pods (operator created none within ${POD_WAIT}s)"
     kubectl delete namespace "$ns" --ignore-not-found --wait=false >/dev/null 2>&1
     return 0
   fi
-
-  # Every pod the operator made, exactly as stored. The whole set is evaluated
-  # together and the verdict is the WEAKEST of them: a workload's security is the
-  # security of its worst pod, and reporting the best one would be picking the
-  # answer we liked.
-  local specs="$OUT/.pods-${w}-${st}.json"
-  kubectl -n "$ns" get pods -o json 2>/dev/null | jq '[.items[] | {spec}]' >"$specs"
+  if [ "$rc" = 2 ]; then
+    # No level is written, so the ledger carries the committed entry over.
+    printf '{"stage":"%s","verdict":"unsettled","pods":%d}\n' "$key" "$(jq 'length' "$snap")" >"$res"
+    echo "  ${key}: unsettled (pod set still changing after ${POD_SETTLE}s)"
+    kubectl delete namespace "$ns" --ignore-not-found --wait=false >/dev/null 2>&1
+    return 0
+  fi
+  jq '[.[] | {spec}]' "$snap" >"$specs"
+  local names
+  names="$(jq -c '[.[].metadata.name] | sort' "$snap")"
   local count
   count="$(jq 'length' "$specs" 2>/dev/null || echo 0)"
   if [ "${count:-0}" = 0 ]; then
@@ -110,6 +115,7 @@ measure_one() {
   jsonnet -J vendor \
     --ext-str stage="$key" \
     --ext-code pods="$(cat "$specs")" \
+    --ext-code names="$names" \
     -e 'local pss = import "catalog/pss.libsonnet";
         local pods = std.extVar("pods");
         local rank = { restricted: 3, baseline: 2, privileged: 1 };
@@ -121,6 +127,7 @@ measure_one() {
         {
           stage: std.extVar("stage"),
           pods: std.length(pods),
+          names: std.extVar("names"),
           level: weakest.level,
           violates: weakest.violates,
         }' >"$res" 2>/dev/null \
