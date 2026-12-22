@@ -782,6 +782,121 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     null
   ),
 
+  // --- PSS baseline: AppArmor, SELinux, sysctls, hostProcess, host probes -------
+  // kurly renders none of these fields, so each is exercised on a hand-built
+  // pod that clears restricted, with one field changed per case.
+  local pssPod(sc={}, c={}, ann=null, extra={}) = {
+    metadata: { annotations: ann },
+    spec: {
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: 'RuntimeDefault' } } + sc,
+      containers: [{
+        name: 'c',
+        image: 'i:1',
+        securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } },
+      } + c],
+    } + extra,
+  },
+  local pssOf(p) = pss.ofPods([p]),
+  local pssPriv(name) = { level: 'privileged', violates: [name] },
+  local pssOk = { level: 'restricted', violates: [] },
+  local pssCtr(sc) = { securityContext+: sc },
+
+  pss_apparmor_baseline: std.assertEqual(
+    [
+      pssOf(pssPod(sc={ appArmorProfile: { type: 'Unconfined' } })),
+      pssOf(pssPod(c=pssCtr({ appArmorProfile: { type: 'Unconfined' } }))),
+      pssOf(pssPod(extra={ initContainers: [{ name: 'i', image: 'i:1', securityContext: {
+        allowPrivilegeEscalation: false,
+        capabilities: { drop: ['ALL'] },
+        appArmorProfile: { type: 'Unconfined' },
+      } }] })),
+      pssOf(pssPod(ann={ 'container.apparmor.security.beta.kubernetes.io/c': 'unconfined' })),
+      pssOf(pssPod(sc={ appArmorProfile: { type: 'RuntimeDefault' } })),
+      pssOf(pssPod(c=pssCtr({ appArmorProfile: { type: 'Localhost', localhostProfile: 'x' } }))),
+      pssOf(pssPod(ann={ 'container.apparmor.security.beta.kubernetes.io/c': 'localhost/x' })),
+      pssOf(pssPod(ann={ 'example.com/mode': 'unconfined' })),
+      pssOf(pssPod()),
+      pss.of(kurly.list(kurly.http('a', 'i:1') + kurly.podAnnotations({
+        'container.apparmor.security.beta.kubernetes.io/a': 'unconfined',
+      })).items),
+    ],
+    [
+      pssPriv('appArmorProfile'),
+      pssPriv('appArmorProfile'),
+      pssPriv('appArmorProfile'),
+      pssPriv('appArmorProfile'),
+      pssOk,
+      pssOk,
+      pssOk,
+      pssOk,
+      pssOk,
+      pssPriv('appArmorProfile'),
+    ]
+  ),
+
+  pss_selinux_baseline: std.assertEqual(
+    [
+      pssOf(pssPod(sc={ seLinuxOptions: { type: 'spc_t' } })),
+      pssOf(pssPod(c=pssCtr({ seLinuxOptions: { user: 'u' } }))),
+      pssOf(pssPod(extra={ ephemeralContainers: [{ name: 'e', image: 'i:1', securityContext: {
+        allowPrivilegeEscalation: false,
+        capabilities: { drop: ['ALL'] },
+        seLinuxOptions: { role: 'r' },
+      } }] })),
+      pssOf(pssPod(sc={ seLinuxOptions: { type: 'container_engine_t', level: 's0:c1,c2' } })),
+    ],
+    [pssPriv('seLinuxOptions'), pssPriv('seLinuxOptions'), pssPriv('seLinuxOptions'), pssOk]
+  ),
+
+  // Pinned to the safe set of Kubernetes 1.35, the version lib/k.libsonnet pins:
+  // tcp_notsent_lowat is only allowed from 1.37.
+  pss_sysctls_follow_the_safe_set: std.assertEqual(
+    [
+      pssOf(pssPod(sc={ sysctls: [{ name: 'net.ipv4.ip_unprivileged_port_start', value: '0' }] })),
+      pssOf(pssPod(sc={ sysctls: [{ name: 'net.ipv4.tcp_rmem', value: '4096 87380 6291456' }] })),
+      pssOf(pssPod(sc={ sysctls: [{ name: 'net.ipv4.tcp_notsent_lowat', value: '16384' }] })),
+      pssOf(pssPod(sc={ sysctls: [{ name: 'kernel.msgmax', value: '65536' }] })),
+    ],
+    [pssOk, pssOk, pssPriv('sysctls'), pssPriv('sysctls')]
+  ),
+
+  pss_windows_host_process: std.assertEqual(
+    [
+      pssOf(pssPod(sc={ windowsOptions: { hostProcess: true } })),
+      pssOf(pssPod(c=pssCtr({ windowsOptions: { hostProcess: true } }))),
+      pssOf(pssPod(sc={ windowsOptions: { hostProcess: false } })),
+    ],
+    [pssPriv('windowsHostProcess'), pssPriv('windowsHostProcess'), pssOk]
+  ),
+
+  pss_host_probes_and_lifecycle: std.assertEqual(
+    [
+      pssOf(pssPod(c={ readinessProbe: { httpGet: { host: '10.0.0.1', port: 80 } } })),
+      pssOf(pssPod(c={ startupProbe: { tcpSocket: { host: '10.0.0.1', port: 80 } } })),
+      pssOf(pssPod(c={ lifecycle: { preStop: { tcpSocket: { host: '10.0.0.1', port: 80 } } } })),
+      pssOf(pssPod(c={
+        livenessProbe: { httpGet: { path: '/', port: 80 } },
+        lifecycle: { preStop: { sleep: { seconds: 5 } } },
+      })),
+    ],
+    [
+      pssPriv('hostProbesAndHostLifecycle'),
+      pssPriv('hostProbesAndHostLifecycle'),
+      pssPriv('hostProbesAndHostLifecycle'),
+      pssOk,
+    ]
+  ),
+
+  // New controls are appended after the published ones, so no existing
+  // `violates` array changes order.
+  pss_baseline_violations_keep_their_order: std.assertEqual(
+    pssOf(pssPod(
+      sc={ sysctls: [{ name: 'kernel.msgmax', value: '1' }], appArmorProfile: { type: 'Unconfined' } },
+      extra={ volumes: [{ name: 'h', hostPath: { path: '/' } }] },
+    )).violates,
+    ['hostPathVolumes', 'sysctls', 'appArmorProfile']
+  ),
+
   // --- kurly.shutdown ------------------------------------------------------------
   // The drain uses Kubernetes' NATIVE sleep handler rather than an exec of
   // /bin/sh. On a distroless or scratch image there is no shell, the exec fails,
