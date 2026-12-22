@@ -25,7 +25,7 @@ document.addEventListener('alpine:init', () => {
     newBinding(arg) {
       return {
         mode: arg.required ? 'value' : 'default',
-        value: arg.example != null ? String(arg.example) : '',
+        value: arg.example != null ? this.literalText(arg.type, arg.example) : '',
         tla: arg.name,
       };
     },
@@ -102,7 +102,18 @@ document.addEventListener('alpine:init', () => {
     // ---- value formatting ------------------------------------------------
     // Renders a hard-coded value as a Jsonnet literal for its type. Array and
     // object values are passed through verbatim so a user can type a Jsonnet
-    // literal (e.g. ['a', 'b'] or { cpu: '100m' }).
+    // literal (e.g. ['a', 'b'] or { cpu: '100m' }); a catalog value arrives here as
+    // JSON text through literalText.
+    // The text a catalog value starts as. The catalog publishes an array or
+    // object as a JSON value, and JSON is a Jsonnet literal, so its stringified
+    // form is text fmtValue can pass through verbatim.
+    literalText(type, raw) {
+      if ((type === 'array' || type === 'object') && raw !== null && typeof raw === 'object') {
+        return JSON.stringify(raw);
+      }
+      return String(raw);
+    },
+
     fmtValue(type, raw) {
       const v = raw == null ? '' : String(raw);
       switch (type) {
@@ -196,7 +207,7 @@ document.addEventListener('alpine:init', () => {
       const a = t.arg;
       const raw = a.example != null ? a.example : a.default != null ? a.default : '';
       const isString = !a.type || a.type === 'string';
-      const value = isString ? String(raw) : this.fmtValue(a.type, raw);
+      const value = isString ? String(raw) : this.fmtValue(a.type, this.literalText(a.type, raw));
       const code = isString ? '' : '\n      code: true';
       return `    - name: ${t.name}\n      value: ${JSON.stringify(value)}${code}`;
     },
@@ -236,7 +247,7 @@ document.addEventListener('alpine:init', () => {
       if (tlas.length === 0) return `${header.join('\n')}${body}`;
       const params = tlas
         .map((t) =>
-          t.arg.default != null ? `${t.name}=${this.fmtValue(t.arg.type, t.arg.default)}` : t.name,
+          t.arg.default != null ? `${t.name}=${this.fmtValue(t.arg.type, this.literalText(t.arg.type, t.arg.default))}` : t.name,
         )
         .join(', ');
       return `${header.join('\n')}function(${params})\n  ${body}`;
