@@ -688,6 +688,35 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     ]
   ),
 
+  // A peer's namespaces are namespace labels, which Cilium spells
+  // k8s:io.cilium.k8s.namespace.labels.<key>; a bare key would select pod labels
+  // in the policy's own namespace. A pods + namespaces peer AND-s both in one
+  // selector, and a namespace name keeps the pod-namespace label.
+  network_cilium_namespaces_are_namespace_labels: std.assertEqual(
+    local a = shop + kurly.network.cilium(
+      allowFrom=[
+        { namespaces: { 'kubernetes.io/metadata.name': 'ingress' }, ports: [8080] },
+        { namespace: 'monitoring' },
+      ],
+      allowTo=[{ pods: { role: 'db' }, namespaces: { team: 'data' }, ports: [5432] }],
+    );
+    local np = [m for m in kurly.list(a).items if m.kind == 'CiliumNetworkPolicy'][0];
+    [np.spec.ingress, np.spec.egress],
+    [
+      [
+        {
+          fromEndpoints: [{ matchLabels: { 'k8s:io.cilium.k8s.namespace.labels.kubernetes.io/metadata.name': 'ingress' } }],
+          toPorts: [{ ports: [{ port: '8080', protocol: 'TCP' }] }],
+        },
+        { fromEndpoints: [{ matchLabels: { 'k8s:io.kubernetes.pod.namespace': 'monitoring' } }] },
+      ],
+      [{
+        toEndpoints: [{ matchLabels: { role: 'db', 'k8s:io.cilium.k8s.namespace.labels.team': 'data' } }],
+        toPorts: [{ ports: [{ port: '5432', protocol: 'TCP' }] }],
+      }],
+    ]
+  ),
+
   // A sidecar's requiredEgress is unioned into whichever variant the workload
   // composes — here translated into a Calico Allow to any destination.
   network_calico_unions_required_egress: std.assertEqual(
