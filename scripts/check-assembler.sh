@@ -124,7 +124,169 @@ console.log('every multi-stage workload names its snippets distinctly');
   fs.writeFileSync(`${outDir}/tla-int.yaml`, app.jaas);
   fs.writeFileSync(`${outDir}/tla-int.stage`, st.id);
 }
+
+// Every array and object value the catalog publishes has to reach the snippet
+// and the JaaS wiring as a Jsonnet literal EQUAL to that value. Each case is
+// written as one boolean field, `(<emitted>) == <catalog value>`, which the
+// shell evaluates: a parse error names the line, and the line names the case.
+{
+  const isContainer = (a) => a.type === 'array' || a.type === 'object';
+  const app = factory();
+  app.init();
+  const cases = [];
+  const fail = (msg) => { console.error(`value sweep: ${msg}`); process.exit(1); };
+  const named = (exprs, name) => {
+    const e = exprs.find((x) => x.startsWith(`${name}=`));
+    return e == null ? null : e.slice(name.length + 1);
+  };
+  const tlaDefault = (name) => {
+    const m = app.snippet.match(new RegExp(`function\\(${name}=([\\s\\S]*)\\)\\n  kurly\\.list\\(`));
+    return m ? m[1] : null;
+  };
+  const tlaCode = (name) => {
+    const m = app.jaas.match(new RegExp(`^    - name: ${name}\\n      value: (.*)\\n      code: true$`, 'm'));
+    return m ? JSON.parse(m[1]) : null;
+  };
+  const record = (key, expr, expected) => {
+    if (expr == null) fail(`${key}: the assembler emitted no expression`);
+    cases.push(`  ${JSON.stringify(key)}: (${expr}) == ${JSON.stringify(expected)},`);
+  };
+  // Runs every case of one argument; `bindings` returns the argument's binding
+  // map after `prepare` reset the component, `exprs` what argExprs emits.
+  const sweep = (key, a, prepare, bindings, exprs) => {
+    if (a.example != null) {
+      prepare();
+      bindings()[a.name].mode = 'value';
+      record(`${key}/value`, named(exprs(), a.name), a.example);
+    }
+    if (a.default != null) {
+      prepare();
+      bindings()[a.name].mode = 'tla';
+      record(`${key}/tla-default`, tlaDefault(a.name), a.default);
+      record(`${key}/tla-code`, tlaCode(a.name), a.example != null ? a.example : a.default);
+    }
+  };
+  const stageOfKind = (kinds) => {
+    for (const w of parsed.workloads) {
+      const st = w.stages.find((s) => kinds.includes(s.kind));
+      if (st) return { w, st };
+    }
+    fail(`no stage of kind ${kinds.join('/')}`);
+  };
+  const sections = [
+    ['features', 'feature', parsed.features],
+    ['expose', 'expose', parsed.expose],
+  ];
+  for (const [label, section, items] of sections) {
+    for (const f of items) {
+      const { w, st } = stageOfKind(section === 'expose' ? ['http'] : f.kinds || []);
+      for (const a of (f.args || []).filter(isContainer)) {
+        const prepare = () => { app.select(w, st); app.add(section, f); };
+        const bindings = () => app.composed[0].args;
+        sweep(`${label}/${f.id}/${a.name}`, a, prepare, bindings, () => app.argExprs(f.args, bindings()));
+      }
+    }
+  }
+  for (const w of parsed.workloads) {
+    for (const st of w.stages) {
+      for (const a of (st.args || []).filter(isContainer)) {
+        const prepare = () => app.select(w, st);
+        const bindings = () => app.workloadArgs;
+        sweep(`stage/${w.id}/${st.id}/${a.name}`, a, prepare, bindings, () => app.argExprs(st.args, bindings()));
+      }
+    }
+  }
+  fs.writeFileSync(`${outDir}/values.jsonnet`, `{\n${cases.join('\n')}\n}\n`);
+  fs.writeFileSync(`${outDir}/values.count`, String(cases.length));
+}
+
+// One composed snippet, rendered below with the real library: a stage object
+// default passed through, plus features whose array and object arguments take
+// every shape the catalog publishes.
+{
+  const w = pick('accent');
+  const st = w.stages.find((x) => x.id === 'server');
+  const feature = (id) => parsed.features.find((f) => f.id === id);
+  const app = factory();
+  app.init();
+  app.select(w, st);
+  app.workloadArgs.resources.mode = 'tla';
+  ['addCapabilities', 'supplementalGroups', 'env', 'apiServerClient', 'networkPolicy'].forEach((id) => app.add('feature', feature(id)));
+  app.composed.find((c) => c.feature.id === 'apiServerClient').args.ports.mode = 'tla';
+  fs.writeFileSync(`${outDir}/tla-composed.jsonnet`, app.snippet);
+  fs.writeFileSync(`${outDir}/tla-composed.yaml`, app.jaas);
+  const example = (id, name) => feature(id).args.find((a) => a.name === name).example;
+  fs.writeFileSync(`${outDir}/tla-composed.expect.json`, JSON.stringify({
+    capabilities: example('addCapabilities', 'capabilities'),
+    groups: example('supplementalGroups', 'groups'),
+    env: example('env', 'env'),
+    rules: example('apiServerClient', 'rules'),
+    ports: feature('apiServerClient').args.find((a) => a.name === 'ports').default,
+    resources: st.args.find((a) => a.name === 'resources').default,
+  }));
+}
+
+// Every feature, recipe and profile composed with its starting bindings, and
+// every stage with every argument passed through: each snippet has to parse.
+{
+  const app = factory();
+  app.init();
+  fs.mkdirSync(`${outDir}/sweep`);
+  const firstOf = (kinds) => {
+    for (const w of parsed.workloads) {
+      const st = w.stages.find((s) => kinds.includes(s.kind));
+      if (st) return { w, st };
+    }
+    return null;
+  };
+  const sections = [['feature', parsed.features], ['expose', parsed.expose], ['security', parsed.security]];
+  for (const [section, items] of sections) {
+    for (const f of items) {
+      const on = firstOf(section === 'feature' ? f.kinds || [] : ['http']);
+      if (!on) continue;
+      app.select(on.w, on.st);
+      app.add(section, f);
+      fs.writeFileSync(`${outDir}/sweep/${section}-${f.id}.jsonnet`, app.snippet);
+    }
+  }
+  for (const w of parsed.workloads) {
+    for (const st of w.stages) {
+      app.select(w, st);
+      Object.values(app.workloadArgs).forEach((b) => { b.mode = 'tla'; });
+      fs.writeFileSync(`${outDir}/sweep/stage-${w.id}-${st.id}.jsonnet`, app.snippet);
+    }
+  }
+}
 JS
+
+echo "== assembler: every array and object value is the catalog's value =="
+jsonnet "$work/values.jsonnet" >"$work/values.json" || {
+  echo "::error::the array and object values the assembler emits do not evaluate"; exit 1;
+}
+jq -e --argjson n "$(cat "$work/values.count")" '
+  (to_entries | map(select(.value != true) | .key)) as $wrong
+  | if ($wrong | length) > 0 then error("not the catalog value: \($wrong | join(", "))") else . end
+  | length == $n
+  and has("features/addCapabilities/capabilities/value")
+  and has("features/supplementalGroups/groups/value")
+  and has("features/env/env/value")
+  and has("features/apiServerClient/ports/tla-default")
+  and has("features/apiServerClient/ports/tla-code")
+  and has("stage/accent/server/resources/tla-default")' "$work/values.json" >/dev/null || {
+  echo "::error::the value sweep is incomplete or wrong"; exit 1;
+}
+rm "$work/values.jsonnet"
+echo "ok: $(cat "$work/values.count") array and object values equal the catalog's"
+
+echo "== assembler: every composed snippet parses =="
+unparsed=0
+total=0
+for file in "$work"/sweep/*.jsonnet; do
+  total=$((total + 1))
+  jsonnetfmt "$file" >/dev/null 2>&1 || { echo "::error::${file##*/} does not parse as Jsonnet"; unparsed=$((unparsed + 1)); }
+done
+[ "$unparsed" -eq 0 ] || { echo "$unparsed of $total snippets do not parse"; exit 1; }
+echo "ok: $total snippets parse"
 
 echo "== assembler: the snippets parse as Jsonnet =="
 for file in "$work"/*.jsonnet; do
@@ -156,6 +318,36 @@ jsonnet -J "$work/jpath" -J vendor "${bind[@]}" "$work/tla-int.jsonnet" |
 }
 rm "$work/tla-int.jsonnet"
 echo "ok: replicas binds as a number"
+
+echo "== assembler: a composed snippet renders its array and object values =="
+expect="$work/tla-composed.expect.json"
+check_composed() {
+  jq -e --slurpfile e "$expect" '
+    $e[0] as $e
+    | ([.items[] | select(.kind == "Deployment")][0].spec.template.spec) as $pod
+    | ($pod.containers[0]) as $c
+    | $c.securityContext.capabilities.add == $e.capabilities
+    and $pod.securityContext.supplementalGroups == $e.groups
+    and (([$c.env[] | {(.name): .value}] | add) | contains($e.env))
+    and $c.resources == $e.resources
+    and ([.items[] | select(.kind == "Role")][0].rules) == $e.rules
+    and ([.items[] | select(.kind == "NetworkPolicy")][0].spec.egress | map(.ports // [] | map(.port)) | flatten) == $e.ports'
+}
+jsonnet -J "$work/jpath" -J vendor "$work/tla-composed.jsonnet" | check_composed >/dev/null || {
+  echo "::error::the composed snippet's defaults do not render the catalog's values"; exit 1;
+}
+bind=()
+while IFS= read -r tla; do
+  name="$(jq -r .name <<<"$tla")"
+  value="$(jq -r .value <<<"$tla")"
+  if [ "$(jq -r '.code // false' <<<"$tla")" = true ]; then bind+=(--tla-code "$name=$value"); else bind+=(--tla-str "$name=$value"); fi
+done < <(yq -o=json -I=0 'select(.kind == "JsonnetSnippet" and .metadata.name == "accent-server") | .spec.tlas[]' "$work/tla-composed.yaml")
+[ "${#bind[@]}" -eq 4 ] || { echo "::error::expected two TLAs in the composed wiring"; exit 1; }
+jsonnet -J "$work/jpath" -J vendor "${bind[@]}" "$work/tla-composed.jsonnet" | check_composed >/dev/null || {
+  echo "::error::the composed snippet's TLAs do not render the catalog's values"; exit 1;
+}
+rm "$work/tla-composed.jsonnet"
+echo "ok: the composed snippet renders with its defaults and with its TLAs"
 
 echo "== assembler: the JaaS wiring parses as YAML =="
 for file in "$work"/*.yaml; do
