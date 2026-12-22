@@ -32,6 +32,7 @@
 set -uo pipefail
 
 out=catalog/signatures.gen.libsonnet
+partial="${out}.partial"
 
 # STAGES (space-separated `<workload>/<stage>` keys) narrows the sweep, keeping
 # what the last run derived for the rest — the way to re-ask the handful a rate
@@ -44,9 +45,17 @@ export ONLY
 # signature", which is a security story about somebody else's project that a rate
 # limit has no business telling.
 PREVIOUS="$(mktemp)"
-export PREVIOUS
-trap 'rm -f "$PREVIOUS"' EXIT
-if [ -f "$out" ]; then jsonnet "$out" 2>/dev/null >"$PREVIOUS" || echo '{}' >"$PREVIOUS"; else echo '{}' >"$PREVIOUS"; fi
+PARTS="$(mktemp -d)"
+export PREVIOUS PARTS
+trap 'rm -rf "$PREVIOUS" "$PARTS"' EXIT
+# A previous file that does not parse is refused rather than read as empty:
+# read as empty, a STAGES run would drop every entry it did not re-ask.
+if [ ! -f "$out" ]; then
+  echo '{}' >"$PREVIOUS"
+elif ! jsonnet "$out" >"$PREVIOUS"; then
+  echo "::error::$out does not parse; fix or delete it before regenerating" >&2
+  exit 1
+fi
 
 # Emits a previously derived entry verbatim, for a stage this run did not ask
 # about or could not reach.
@@ -176,6 +185,18 @@ export -f inspect_one
 spdx_copyright='SPDX-FileCopyrightText'
 spdx_license='SPDX-License-Identifier'
 
+# Each stage writes only its own part file, so no write of one stage can land
+# inside another's entry, whatever the number of writes an entry takes or its
+# length against PIPE_BUF. stderr stays shared: it is a log, not data.
+# Four at a time: the sweep makes two registry calls per stage across three
+# hundred stages, and docker.io rate-limits an anonymous puller long before
+# bandwidth is the constraint.
+if ! git ls-files 'workloads/*/*.image' |
+  xargs -P4 -I{} bash -c 'inspect_one "$1" >"$(mktemp "$PARTS/entry.XXXXXX")"' _ {}; then
+  echo "::error::a worker failed; $out left as it was" >&2
+  exit 1
+fi
+
 {
   printf '// %s: The kurly Authors\n' "$spdx_copyright"
   printf '// %s: 0BSD\n' "$spdx_license"
@@ -186,13 +207,16 @@ spdx_license='SPDX-License-Identifier'
   echo "// unsigned. The digest says which bits were measured — catalog.jsonnet drops"
   echo "// the claim once the stage's pin moves past it."
   echo "{"
-  # Four at a time: the sweep makes two registry calls per stage across three
-  # hundred stages, and docker.io rate-limits an anonymous puller long before
-  # bandwidth is the constraint.
-  git ls-files 'workloads/*/*.image' | xargs -P4 -I{} bash -c 'inspect_one "$@"' _ {} | LC_ALL=C sort
+  cat "$PARTS"/entry.* 2>/dev/null | LC_ALL=C sort
   echo "}"
-} >"$out"
+} >"$partial"
 
-jsonnetfmt --in-place "$out"
+# The committed file is replaced only by output that parses; a failure leaves
+# the partial file behind for inspection.
+if ! { jsonnet "$partial" >/dev/null && jsonnetfmt --in-place "$partial"; }; then
+  echo "::error::$partial does not parse; $out left as it was" >&2
+  exit 1
+fi
+mv "$partial" "$out"
 
 echo "wrote $out ($(grep -c 'signed: true' "$out") signed, $(grep -c 'signed: false' "$out") unsigned, $(grep -c ': {' "$out") measured)"
