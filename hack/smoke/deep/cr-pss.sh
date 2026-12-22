@@ -89,12 +89,13 @@ measure_one() {
     return 0
   fi
 
-  # Every pod the operator made, exactly as stored. The whole set is evaluated
+  # Every pod the operator made, exactly as stored. Annotations come along
+  # because the legacy form of AppArmor lives there. The whole set is evaluated
   # together and the verdict is the WEAKEST of them: a workload's security is the
   # security of its worst pod, and reporting the best one would be picking the
   # answer we liked.
   local specs="$OUT/.pods-${w}-${st}.json"
-  kubectl -n "$ns" get pods -o json 2>/dev/null | jq '[.items[] | {spec}]' >"$specs"
+  kubectl -n "$ns" get pods -o json 2>/dev/null | jq '[.items[] | {metadata: {annotations: (.metadata.annotations // {})}, spec}]' >"$specs"
   local count
   count="$(jq 'length' "$specs" 2>/dev/null || echo 0)"
   if [ "${count:-0}" = 0 ]; then

@@ -24,6 +24,13 @@
 // against synthetic workloads, rather than only through whatever the catalogue
 // happens to contain. A rule this long that is only ever exercised by real data
 // is one whose edge cases nobody has tried.
+//
+// The baseline controls follow Kubernetes 1.35, the version lib/k.libsonnet pins,
+// as release-1.35 of kubernetes/pod-security-admission (policy/check_*.go)
+// implements them: AppArmor and the SELinux type are allow-lists, the safe
+// sysctls stop at the 1.32 set (tcp_slow_start_after_idle and tcp_notsent_lowat
+// arrive in 1.37), and container_engine_t is an allowed type. When the pin moves,
+// re-read check_sysctls.go, check_seLinuxOptions.go and check_appArmorProfile.go.
 {
   // The pod templates a manifest set renders. Shared with the catalog's other
   // derived facts so there is ONE definition: a second copy would drift the day
@@ -47,7 +54,7 @@
   // we wrote, versus measured from what ran — and a catalogue that let them
   // share a field would be claiming the second while holding the first.
   of(items):: $.evaluate($.podTemplates(items)),
-  ofPods(pods):: $.evaluate([{ spec: p.spec } for p in pods]),
+  ofPods(pods):: $.evaluate([{ metadata: std.get(p, 'metadata', {}), spec: p.spec } for p in pods]),
 
   evaluate(tmpls)::
     if tmpls == [] then null
@@ -80,6 +87,46 @@
         'SETUID',
         'SYS_CHROOT',
       ]);
+      // The safe sysctls of Kubernetes 1.35 (release-1.35 check_sysctls.go).
+      local allowedSysctls = std.set([
+        'kernel.shm_rmid_forced',
+        'net.ipv4.ip_local_port_range',
+        'net.ipv4.ip_unprivileged_port_start',
+        'net.ipv4.tcp_syncookies',
+        'net.ipv4.ping_group_range',
+        'net.ipv4.ip_local_reserved_ports',
+        'net.ipv4.tcp_keepalive_time',
+        'net.ipv4.tcp_fin_timeout',
+        'net.ipv4.tcp_keepalive_intvl',
+        'net.ipv4.tcp_keepalive_probes',
+        'net.ipv4.tcp_rmem',
+        'net.ipv4.tcp_wmem',
+      ]);
+      local allowedSELinuxTypes = std.set(['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']);
+      local badSELinux(sc) =
+        local o = std.get(sc, 'seLinuxOptions', null);
+        o != null && (
+          !std.member(allowedSELinuxTypes, std.get(o, 'type', ''))
+          || std.get(o, 'user', '') != ''
+          || std.get(o, 'role', '') != ''
+        );
+      local badAppArmor(sc) =
+        local o = std.get(sc, 'appArmorProfile', null);
+        o != null && !std.member(['RuntimeDefault', 'Localhost'], std.get(o, 'type', ''));
+      local appArmorAnnotationPrefix = 'container.apparmor.security.beta.kubernetes.io/';
+      local appArmorAnnotationAllowed(v) =
+        v == '' || v == 'runtime/default' || std.startsWith(v, 'localhost/');
+      // kubectl gives a missing or a null `annotations`; both mean none.
+      local annotationsOf(t) =
+        local a = std.get(std.get(t, 'metadata', {}), 'annotations', null);
+        if a == null then {} else a;
+      local hostProcess(sc) = std.get(std.get(sc, 'windowsOptions', {}), 'hostProcess', false) == true;
+      local hostSet(handler) =
+        handler != null && std.any([
+          std.get(std.get(handler, k, {}), 'host', '') != ''
+          for k in ['httpGet', 'tcpSocket']
+        ]);
+
       local anyTmpl(pred) = std.any([pred(t) for t in tmpls]);
       local anyCtr(pred) = std.any([pred(t, c) for t in tmpls for c in allContainers(t)]);
 
@@ -103,11 +150,28 @@
         if anyTmpl(function(t) std.get(std.get(podSec(t), 'seccompProfile', {}), 'type', '') == 'Unconfined')
            || anyCtr(function(t, c) std.get(std.get(ctrSec(c), 'seccompProfile', {}), 'type', '') == 'Unconfined')
         then 'seccompProfile' else null,
-        if anyTmpl(function(t) std.length(std.get(podSec(t), 'sysctls', [])) > 0)
-        then 'sysctls' else null,
-        if anyTmpl(function(t) std.get(std.get(podSec(t), 'seLinuxOptions', {}), 'user', '') != ''
-                               || std.get(std.get(podSec(t), 'seLinuxOptions', {}), 'role', '') != '')
+        if anyTmpl(function(t) std.any([
+          !std.member(allowedSysctls, std.get(s, 'name', ''))
+          for s in std.get(podSec(t), 'sysctls', [])
+        ])) then 'sysctls' else null,
+        // Pod-level and each container's own object are judged separately, as
+        // the admission controller does; no effective-value merging here.
+        if anyTmpl(function(t) badSELinux(podSec(t))) || anyCtr(function(t, c) badSELinux(ctrSec(c)))
         then 'seLinuxOptions' else null,
+        if anyTmpl(function(t) badAppArmor(podSec(t))
+                               || std.any([
+                                 std.startsWith(k, appArmorAnnotationPrefix)
+                                 && !appArmorAnnotationAllowed(annotationsOf(t)[k])
+                                 for k in std.objectFields(annotationsOf(t))
+                               ]))
+           || anyCtr(function(t, c) badAppArmor(ctrSec(c)))
+        then 'appArmorProfile' else null,
+        if anyTmpl(function(t) hostProcess(podSec(t))) || anyCtr(function(t, c) hostProcess(ctrSec(c)))
+        then 'windowsHostProcess' else null,
+        if anyCtr(function(t, c) std.any(
+          [hostSet(std.get(c, p, null)) for p in ['livenessProbe', 'readinessProbe', 'startupProbe']]
+          + [hostSet(std.get(std.get(c, 'lifecycle', {}), h, null)) for h in ['postStart', 'preStop']]
+        )) then 'hostProbesAndHostLifecycle' else null,
       ]);
 
       // ── restricted, which is baseline plus these ──────────────────────────────
