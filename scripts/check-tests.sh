@@ -409,3 +409,7 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# The catalogue generators, offline against stubbed forges and registries: a
+# fetched or carried value must come back out of the generated file unchanged.
+bash scripts/check-generators.sh
