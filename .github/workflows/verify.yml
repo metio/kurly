@@ -41,6 +41,8 @@ jobs:
     # What is committed is what the catalogue is derived FROM: the annotations,
     # the stages, and the ledgers the network-bound generators write. The file
     # itself is gitignored and regenerated wherever it is needed.
+    # The workload READMEs' deploy sections are generated from that same
+    # catalogue, so their drift check runs here too.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -50,8 +52,11 @@ jobs:
       - uses: metio/ci/breto@287dfa682ad90cf769ef29d0b9f9bc2d65d2ddc1 # 2026.11.1194625
         with:
           registries: github:metio/toolchains
-      - run: gen-catalog
+      - id: gen-catalog
+        run: gen-catalog
       - run: check-catalog
+      - if: ${{ !cancelled() && steps.gen-catalog.outcome == 'success' }}
+        run: check-readme
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15

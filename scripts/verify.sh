@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: 0BSD
 
 # Run every gate the PR pipeline runs, in one shot, for a local pre-push check.
-# CI runs these as separate parallel jobs for granular failure attribution; this
-# runs them concurrently in one shell for the same wall-clock (~the slowest gate)
-# instead of the sum. Keep the gate list in step with verify.yml's jobs.
+# check-catalog runs first and alone, because it writes the catalogue
+# (.build/catalog.json and the catalog/*.gen.libsonnet files) that check-readme,
+# check-coverage and check-assembler read; the other gates then run concurrently
+# for the wall-clock of the slowest instead of the sum. CI runs them as separate
+# jobs for granular failure attribution; check-gates keeps the two lists in step.
 set -uo pipefail
 
 # Vendor k8s-libsonnet and the canonical-path symlink ONCE up front, so the gates
@@ -24,8 +26,8 @@ export KURLY_JOBS="${KURLY_JOBS:-$(( cores / 4 > 0 ? cores / 4 : 1 ))}"
 
 gates=(
   "check-fmt"
-  "check-catalog"
   "check-readme"
+  "check-assembler"
   "check-tests"
   "check-examples"
   "check-readme-examples"
@@ -37,6 +39,7 @@ gates=(
   "ci-markdown"
   "ci-typos"
   "check-shell"
+  "check-gates"
 )
 
 # Incremental mode: VERIFY_SINCE=<ref> restricts the per-workload gates to the
@@ -60,6 +63,18 @@ if [ -n "${VERIFY_SINCE:-}" ]; then
     echo "shared surface changed vs ${VERIFY_SINCE} — running full verify"
   fi
 fi
+
+# check-catalog before everything that reads what it writes: a gate run against a
+# missing or stale catalogue fails in a way that points at the wrong gate.
+catalog_log="$(mktemp)"
+if ! check-catalog >"$catalog_log" 2>&1; then
+  echo "::error::gate failed: check-catalog" >&2
+  sed 's/^/  | /' "$catalog_log" >&2
+  rm -f "$catalog_log"
+  echo "the gates that read the catalogue were not run" >&2
+  exit 1
+fi
+rm -f "$catalog_log"
 
 # Each gate runs in the background with its output captured, so a failure can be
 # reported with its own log rather than interleaved with the others'.

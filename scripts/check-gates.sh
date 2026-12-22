@@ -25,8 +25,8 @@ done
 only_local="$(comm -23 <(printf '%s\n' "$local_gates") <(printf '%s\n' "$ci_gates"))"
 only_ci="$(comm -13 <(printf '%s\n' "$local_gates") <(printf '%s\n' "$ci_gates"))"
 if [ -n "$only_local" ] || [ -n "$only_ci" ]; then
-  [ -z "$only_local" ] || echo "::error::only scripts/verify.sh runs: $(echo $only_local)" >&2
-  [ -z "$only_ci" ] || echo "::error::only .github/workflows/verify.yml runs: $(echo $only_ci)" >&2
+  [ -z "$only_local" ] || echo "::error::only scripts/verify.sh runs: $(tr '\n' ' ' <<<"$only_local")" >&2
+  [ -z "$only_ci" ] || echo "::error::only .github/workflows/verify.yml runs: $(tr '\n' ' ' <<<"$only_ci")" >&2
   exit 1
 fi
-echo "verify.sh and verify.yml run the same gates: $(echo $local_gates)"
+echo "verify.sh and verify.yml run the same gates: $(tr '\n' ' ' <<<"$local_gates")"
