@@ -320,12 +320,15 @@ local itemsOf(value) =
   //   ))
   //
   // Each concern is applied only when asked for: no `host` skips exposure (a
-  // worker/backend that only reaches out); no `issuer` leaves the certificate to
-  // the operator; empty allow-lists skip the NetworkPolicy. Exposure attaches an
-  // HTTPRoute to a shared `gateway`, or generates a dedicated one with
-  // `gatewayClass`. The pieces are the same composable features a consumer could
-  // apply by hand — this only spares the portal from repeating the recipe per
-  // tenant, and it renders and tests like any other composition.
+  // worker/backend that only reaches out); cpu and memory go together, and one
+  // without the other is refused, because reserve() makes memory both request
+  // and limit and a lone cpu would still leave the default limit in place; no
+  // `issuer` leaves the certificate to the operator; empty allow-lists skip the
+  // NetworkPolicy. Exposure attaches an HTTPRoute to a shared `gateway`, or
+  // generates a dedicated one with `gatewayClass`. The pieces are the same
+  // composable features a consumer could apply by hand — this only spares the
+  // portal from repeating the recipe per tenant, and it renders and tests like any
+  // other composition.
   production(
     app,
     host=null,
@@ -383,6 +386,8 @@ local itemsOf(value) =
       if host == null then app
       else if gatewayClass != null then app + $.expose.ownGateway(host, gatewayClass, annotations=gatewayAnnotations, tls=tls)
       else app + $.expose.gateway(host, gateway, gatewayNamespace=gatewayNamespace, sectionName=sectionName);
+    assert (cpu == null) == (memory == null) :
+           'production: cpu and memory are set together (got cpu=%s, memory=%s)' % [cpu, memory];
     local composed =
       exposed
       + (if cpu == null || memory == null then {} else $.reserve(cpu, memory))

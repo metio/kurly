@@ -334,6 +334,28 @@ positive() { # <description> <expression that MUST render>
 }
 
 K="local k = import 'github.com/metio/kurly/main.libsonnet';"
+# production() sizes a workload only from cpu AND memory together: reserve()
+# makes memory both request and limit, so applying one half alone would still
+# cap the tenant at the default limit. A lone half must refuse, and the refusal
+# must be the one naming both, so an unrelated error cannot satisfy the check.
+negative_says() { # <description> <pattern the error must match> <expression>
+  if out="$(jsonnet -J vendor -e "$3" 2>&1 >/dev/null)"; then
+    echo "$1: rendered instead of failing" >&2
+    exit 1
+  fi
+  if ! printf '%s' "$out" | grep -Eq "$2"; then
+    echo "$1: failed for another reason: $out" >&2
+    exit 1
+  fi
+  echo "assert fired as expected: $1"
+}
+negative_says "production with cpu but no memory" "cpu.*memory" \
+  "$K k.list(k.production(k.http('h', 'img:1'), cpu='2'))"
+negative_says "production with memory but no cpu" "cpu.*memory" \
+  "$K k.list(k.production(k.http('h', 'img:1'), memory='4Gi'))"
+positive "production with neither cpu nor memory" "$K k.list(k.production(k.http('h', 'img:1')))"
+positive "production with cpu and memory" "$K k.list(k.production(k.http('h', 'img:1'), cpu='2', memory='4Gi'))"
+
 # uid 0 under runAsNonRoot: the kubelet refuses the container before it starts.
 negative "runAsUser 0 contradicts runAsNonRoot" \
   "$K k.list(k.worker('w', 'img:1') + k.runAs(0))"
