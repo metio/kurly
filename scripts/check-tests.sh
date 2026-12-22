@@ -409,3 +409,8 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# The operator-pod measurements (cr-pss.sh, cr-bsi.sh) run only against a live
+# cluster, so nothing else would notice them judging a pod set before the
+# operator finished creating it. A stub kubectl drives both here.
+bash scripts/test-operator-pods.sh
