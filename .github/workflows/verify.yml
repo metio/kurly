@@ -162,6 +162,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: breto run ci-lint
       - run: breto run check-shell
+      - run: breto run check-gates
   renovate:
     runs-on: ubuntu-latest
     timeout-minutes: 15

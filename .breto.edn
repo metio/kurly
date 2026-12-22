@@ -17,6 +17,8 @@
              :description "Render examples and workloads, validate with kubeconform"}
             "check-fmt" {:run ["bash" "-euo" "pipefail" "scripts/check-fmt.sh"]
              :description "jsonnetfmt --test across all sources"}
+            "check-gates" {:run ["bash" "-euo" "pipefail" "scripts/check-gates.sh"]
+             :description "verify.sh and verify.yml run the same check-* gates"}
             "check-published" {:run ["bash" "-euo" "pipefail" "scripts/check-published.sh"]
              :description "Every catalogued workload has a published artifact"}
             "check-readme" {:run ["bash" "-euo" "pipefail" "scripts/check-readme.sh"]
