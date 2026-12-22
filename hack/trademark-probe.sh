@@ -23,7 +23,7 @@ CAT="${CAT:-.build/catalog.json}"
 OUT="${OUT:-./trademark-hits.jsonl}"
 UA='kurly-catalog-trademark-survey/1 (+https://github.com/metio/kurly)'
 
-get() { curl -sL --max-time 15 -A "$UA" "$1" 2>/dev/null; }
+get() { curl -fsSL --max-time 15 -A "$UA" "$1" 2>/dev/null; }
 
 # Absolute URL from a possibly-relative href.
 absolute() {
@@ -72,15 +72,14 @@ probe_one() {
   if [ -z "$found_url" ] && [[ "$repo" == https://github.com/* ]]; then
     local slug="${repo#https://github.com/}"; slug="${slug%/}"
     local listing; listing="$(get "https://api.github.com/repos/${slug}/contents")"
-    local name
-    for name in $(printf '%s' "$listing" | jq -r '.[]?.name // empty' 2>/dev/null \
-                  | grep -iE '^(trademark|trademarks|brand|branding)' | head -3); do
-      local raw
-      for br in main master; do
-        raw="$(get "https://raw.githubusercontent.com/${slug}/${br}/${name}")"
-        [ -n "$raw" ] && { found_url="${repo}/blob/${br}/${name}"; found_via="repo-file"; break 2; }
-      done
-    done
+    # The listing is of the default branch and each entry's html_url names it, so
+    # the recorded link resolves whatever the branch is called; only a file can
+    # be a policy.
+    found_url="$(printf '%s' "$listing" | jq -r '
+        if type == "array" then .[] else empty end
+        | select(.type == "file" and (.name | test("^(trademark|brand)"; "i")))
+        | .html_url // empty' 2>/dev/null | head -1)"
+    if [ -n "$found_url" ]; then found_via="repo-file"; fi
   fi
 
   # 3. an ownership sentence in the README — not a posture, but names the holder
@@ -96,8 +95,9 @@ probe_one() {
 }
 
 : > "$OUT"
-jq -r '.workloads[] | [.id, (.upstream.homepage // ""), (.upstream.repo // "")] | @tsv' "$CAT" \
-| while IFS=$'\t' read -r id home repo; do
+# A tab is IFS whitespace and would collapse an empty field; the unit separator is not.
+jq -r '.workloads[] | [.id, (.upstream.homepage // ""), (.upstream.repo // "")] | join("\u001f")' "$CAT" \
+| while IFS=$'\x1f' read -r id home repo; do
     probe_one "$id" "$home" "$repo" >> "$OUT"
   done
 echo "probe complete: $(wc -l < "$OUT") workloads, $(grep -c '"policy":"' "$OUT" || true) with a policy page"
