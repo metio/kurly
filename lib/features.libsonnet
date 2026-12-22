@@ -388,6 +388,12 @@
   serviceMonitor(port='http', path='/metrics', interval=null):: {
     config+:: { serviceMonitor: { port: port, path: path, interval: interval } },
   },
+  // podMonitor scrapes the named CONTAINER port on every pod, for a workload
+  // with no Service or a metrics port kept off it. It may sit beside a
+  // serviceMonitor: the two are picked up by different Prometheus selectors.
+  podMonitor(port='http', path='/metrics', interval=null):: {
+    config+:: { podMonitor: { port: port, path: path, interval: interval } },
+  },
   // alerts writes a PrometheusRule of rules bound to THIS workload's objects.
   // The PromQL is the easy half; the hard half is the selectors, and kurly named
   // every object they have to match — the controller, the container, each claim.

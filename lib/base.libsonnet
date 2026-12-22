@@ -247,6 +247,19 @@ local serviceMonitorManifest(name, spec, selectorLabels, labels) = {
   },
 };
 
+// A PodMonitor scrapes a named CONTAINER port on every pod the selector
+// matches, with no Service in between: the route to the Prometheus Operator for
+// a kind that renders no Service, or a metrics port kept off it.
+local podMonitorManifest(name, spec, selectorLabels, labels) = {
+  apiVersion: 'monitoring.coreos.com/v1',
+  kind: 'PodMonitor',
+  metadata: { name: name, labels: labels },
+  spec: {
+    selector: { matchLabels: selectorLabels },
+    podMetricsEndpoints: [std.prune({ port: spec.port, path: spec.path, interval: spec.interval })],
+  },
+};
+
 // The ServiceAccount kurly mints for a workload's own identity, named after the
 // workload. Every pod runs under a dedicated, non-default account so it never
 // falls back to `default` — a bare identity even when the workload holds no RBAC.
@@ -520,6 +533,7 @@ local exclusionConflicts(exclusive) = [
       //   crashLooping, storageFull, memoryPressure, rules } — see kurly.alerts
       alerts: null,
       serviceMonitor: null,  // { port, path, interval }
+      podMonitor: null,  // { port, path, interval }
       rbac: null,  // { rules }
       // A CLUSTER-WIDE grant, for a workload that reads or acts on objects in
       // every namespace: an admission controller, a node agent, a dashboard, a
@@ -813,6 +827,8 @@ local exclusionConflicts(exclusive) = [
         if rules == [] then null else prometheusRuleManifest(this.config.name, rules, this.labels),
     serviceMonitor::
       if this.config.serviceMonitor == null then null else serviceMonitorManifest(this.config.name, this.config.serviceMonitor, this.selectorLabels, this.labels),
+    podMonitor::
+      if this.config.podMonitor == null then null else podMonitorManifest(this.config.name, this.config.podMonitor, this.selectorLabels, this.labels),
     headlessService::
       if this.config.headlessService == null then null else headlessServiceManifest(this.config.name, this.config.headlessService, this.selectorLabels, this.labels, this.ipFamilySpec),
     // The Role's rules are the consumer's rbac() grant (if any) plus every
@@ -879,6 +895,7 @@ local exclusionConflicts(exclusive) = [
         this.peerAuthentication,
         this.prometheusRule,
         this.serviceMonitor,
+        this.podMonitor,
         this.headlessService,
         this.serviceAccount,
       ]) + this.rbacManifests + this.clusterRbacManifests + this.backupSources,

@@ -92,12 +92,25 @@ if conftest test --combine --namespace combined --policy policy "$badpair"/*.jso
 fi
 echo "the guard fires on a ServiceMonitor whose port no Service exposes"
 
+echo "== the cross-manifest PodMonitor guard fires on a bad port =="
+badpod="$(mktemp -d)"
+trap 'rm -rf "$workdir" "$badpair" "$badpod"' EXIT
+jsonnet -J vendor -e \
+  "local k = import 'github.com/metio/kurly/main.libsonnet';
+   k.list(k.daemon('probe', 'img:1') + k.port(8080) + k.podMonitor(port='nonexistent'))" \
+  | jq -c '.items[]' | split --lines=1 --additional-suffix=.json - "$badpod/probe-"
+if conftest test --combine --namespace combined --policy policy "$badpod"/*.json >/dev/null 2>&1; then
+  echo "::error::cross-manifest guard passed a PodMonitor scraping a port no container declares" >&2
+  exit 1
+fi
+echo "the guard fires on a PodMonitor whose port no container declares"
+
 # Prove the no-Secret invariant bites too: a rendered Secret of any shape must
 # FAIL the per-object policy. No workload authors one, so the only way to observe
 # the guard is to feed it a Secret and require a non-zero exit.
 echo "== the no-Secret guard fires on a rendered Secret =="
 badsecret="$(mktemp -d)"
-trap 'rm -rf "$workdir" "$badpair" "$badsecret"' EXIT
+trap 'rm -rf "$workdir" "$badpair" "$badpod" "$badsecret"' EXIT
 printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"leaked"},"stringData":{"token":"hunter2"}}' \
   > "$badsecret/secret.json"
 if conftest test --policy policy "$badsecret"/secret.json >/dev/null 2>&1; then
@@ -111,7 +124,7 @@ echo "the guard fires on a rendered Secret"
 # image whose only colon belongs to a registry port must each FAIL the policy.
 echo "== the image and memory-limit guards fire on init containers and port-only references =="
 badimage="$(mktemp -d)"
-trap 'rm -rf "$workdir" "$badpair" "$badsecret" "$badimage"' EXIT
+trap 'rm -rf "$workdir" "$badpair" "$badpod" "$badsecret" "$badimage"' EXIT
 deploy() {
   printf '{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"probe","labels":{"app.kubernetes.io/managed-by":"kurly"}},"spec":{"selector":{"matchLabels":{"name":"probe"}},"template":{"spec":{"initContainers":[%s],"containers":[%s]}}}}' "$1" "$2"
 }

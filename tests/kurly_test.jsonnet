@@ -453,6 +453,14 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     (kurly.stateful('db', 'img:1') + kurly.port(5432) + kurly.hpa(1, 3, targetCPU=80)).hpa.spec.scaleTargetRef,
     { apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'db' }
   ),
+  podmonitor_selects_pods: std.assertEqual(
+    (kurly.daemon('agent', 'img:1') + kurly.port(9100) + kurly.podMonitor()).podMonitor.spec,
+    { selector: { matchLabels: { 'app.kubernetes.io/name': 'agent' } }, podMetricsEndpoints: [{ port: 'http', path: '/metrics' }] }
+  ),
+  podmonitor_rides_along: std.assertEqual(
+    std.member([m.kind for m in kurly.list(kurly.worker('w', 'img:1') + kurly.podMonitor()).items], 'PodMonitor'),
+    true
+  ),
   owned_manifests_ride_along: std.assertEqual(
     std.length(kurly.list(shop + kurly.pdb(maxUnavailable=1) + kurly.serviceMonitor() + kurly.networkPolicy(policyTypes=['Ingress'])).items),
     6  // Deployment + Service + PDB + ServiceMonitor + NetworkPolicy + ServiceAccount

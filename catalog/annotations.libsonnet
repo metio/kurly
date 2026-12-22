@@ -313,6 +313,11 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       d.arg('path', d.T.path, default='/metrics'),
       d.arg('interval', d.T.string),
     ]) + { kinds: ['http'], group: 'observability' },
+    podMonitor: d.fn("A Prometheus-Operator PodMonitor scraping a named container port on the workload's pods, for a workload with no Service or a metrics port kept off it.", [
+      d.arg('port', d.T.string, default='http'),
+      d.arg('path', d.T.path, default='/metrics'),
+      d.arg('interval', d.T.string),
+    ]) + { kinds: ['http', 'worker', 'daemon', 'stateful'], group: 'observability' },
     rbac: d.fn('Mints a ServiceAccount, a namespaced Role with the given rules, and the RoleBinding, and runs the pod under that ServiceAccount.', [
       d.arg('rules', d.T.array, required=true, example=[{ apiGroups: [''], resources: ['configmaps'], verbs: ['get', 'list', 'watch'] }]),
     ]) + { kinds: allKinds, group: 'security' },
