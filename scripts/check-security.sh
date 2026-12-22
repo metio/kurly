@@ -204,10 +204,21 @@ done < "$workdir/controllers.tsv"
 echo "scanning $(printf '%s\n' "${!rep_b64[@]}" | wc -l) distinct posture(s) across $(wc -l < "$workdir/controllers.tsv") controller(s)"
 
 scan_one() { # <key> <manifest-b64> <member-count>
-  local key="$1" mb64="$2" n="$3" f score
-  f="$(mktemp)"; printf '%s' "$mb64" | base64 -d > "$f"
-  score="$(kubesec scan "$f" | jq -r '.[0].score')"
-  rm -f "$f"
+  # Relies on no shell option: the real scan calls it from an xargs `bash -c`
+  # child without -e or pipefail, so every failure is checked explicitly. The
+  # exit status alone cannot tell a low score from an error (both exit 2), and
+  # valid:false carries a score of 0 that is a parse failure, not a measurement,
+  # so only a single valid answer yields a score.
+  local key="$1" mb64="$2" n="$3" f errf out rc=0 score
+  f="$(mktemp)"; errf="$(mktemp)"; printf '%s' "$mb64" | base64 -d > "$f"
+  out="$(kubesec scan "$f" 2>"$errf")" || rc=$?
+  score="$(printf '%s' "$out" | jq -r 'if type == "array" and length == 1 and .[0].valid == true then .[0].score else empty end' 2>/dev/null || true)"
+  if ! [[ "$score" =~ ^-?[0-9]+$ ]]; then
+    echo "  FAIL ${key}: kubesec returned no score (exit ${rc}): $(printf '%s %s' "$out" "$(cat "$errf")" | head -c 200)" >&2
+    rm -f "$f" "$errf"
+    return 1
+  fi
+  rm -f "$f" "$errf"
   if [ "$score" -lt "$THRESHOLD" ]; then
     echo "  FAIL ${key} scored ${score} (< ${THRESHOLD}) — posture shared by ${n} controller(s)" >&2
     return 1
