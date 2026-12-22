@@ -18,9 +18,9 @@ fail() { echo "::error::check-smoke-lib: $*"; failures=$((failures + 1)); }
 
 # Runs one case in a fresh bash: sources lib.sh from a scratch tree holding a
 # minimal catalogue, then runs the case body, which stubs what it needs.
-#   run_case <name> <body>
+#   run_case <name> <body>   (name is the scratch directory)
 run_case() {
-  local name="$1" body="$2" dir="${work}/$1"
+  local body="$2" dir="${work}/$1"
   mkdir -p "${dir}/.build" "${dir}/hack/smoke"
   cat >"${dir}/.build/catalog.json" <<'EOF'
 { "workloads": [ { "id": "demo", "stages": [ { "id": "server" } ] } ] }

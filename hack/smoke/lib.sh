@@ -650,7 +650,7 @@ kurly::detect_oom() {
 kurly::postgres() {
   local ns="$1" svc="$2" db="$3" user="$4" image="${5:-docker.io/library/postgres:17}" extra="${6:-}"
   echo "== provision postgres ${svc} (db=${db}, user=${user}) =="
-  kubectl apply --namespace="$ns" --filename=- <<EOF
+  kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: ${svc}, labels: { app: ${svc} } }
@@ -686,7 +686,7 @@ spec:
   selector: { app: ${svc} }
   ports: [{ port: 5432, targetPort: 5432 }]
 EOF
-  kubectl --namespace="$ns" rollout status "deployment/${svc}" --timeout=180s
+  kubectl --namespace="$ns" rollout status "deployment/${svc}" --timeout=180s || return 1
   # A workload written for CloudNativePG reads its credentials from the operator's
   # generated `<cluster>-app` Secret rather than from its own; the throwaway server
   # stands in for the cluster, so publish the same Secret under the same name.
@@ -709,7 +709,7 @@ kurly::cache() {
   # password to get an open server.
   local ns="$1" svc="$2" password="${3-$KURLY_E2E_PASSWORD}"
   echo "== provision valkey ${svc} =="
-  kubectl apply --namespace="$ns" --filename=- <<EOF
+  kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: ${svc}, labels: { app: ${svc} } }
@@ -812,8 +812,8 @@ kurly::objectstorage() {
   local ns="$1" bucket="$2"
   echo "== provision seaweedfs S3 (bucket=${bucket}) =="
   kurly::render workloads/seaweedfs/server.libsonnet "+ k.hostUsers()" \
-    | kubectl apply --namespace="$ns" --filename=-
-  kubectl --namespace="$ns" rollout status statefulset/seaweedfs --timeout=300s
+    | kubectl apply --namespace="$ns" --filename=- || return 1
+  kubectl --namespace="$ns" rollout status statefulset/seaweedfs --timeout=300s || return 1
   # Creating a bucket is a plain PUT against the gateway, so no client image with
   # an S3 SDK is needed.
   kubectl --namespace="$ns" run s3-init --rm --attach --restart=Never \
@@ -965,7 +965,7 @@ EOF
 kurly::mysql() {
   local ns="$1" svc="$2" db="$3" user="$4"
   echo "== provision mariadb ${svc} (db=${db}, user=${user}) =="
-  kubectl apply --namespace="$ns" --filename=- <<EOF
+  kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: ${svc}, labels: { app: ${svc} } }
@@ -1126,15 +1126,12 @@ kurly::prereq() {
   local f="hack/smoke/prereq/${id}.sh"
   [ -f "$f" ] || return 0
   echo "== prerequisites for ${id} in ${ns} =="
-  # A subshell so a prerequisite cannot leak variables into the caller, and
-  # sourced rather than executed so it can use the helpers in this file.
-  (
-    set -euo pipefail
-    # $ns is a local of this function and the subshell inherits it, which is how
-    # the sourced file addresses the namespace.
-    # shellcheck source=/dev/null
-    source "$f"
-  )
+  # A separate bash process, so a prerequisite cannot leak variables into the
+  # caller and its errexit holds: a subshell inherits the caller's context, and
+  # under `kurly::deep "$id" || …` that context has errexit switched off, so a
+  # failed step inside it would stop nothing. The file is sourced after this one
+  # so it can use the helpers here, and reads the namespace from $ns.
+  ns="$ns" bash -c 'source "$1"; set -euo pipefail; source "$2"' _ "${BASH_SOURCE[0]}" "$f"
 }
 
 kurly::provision_deps() {
@@ -1216,7 +1213,7 @@ kurly::provision_deps() {
     if [ "$dbEngine" = mysql ]; then
       dbHost="$(kurly::_param "$primary" dbHost)"; [ -n "$dbHost" ] || dbHost="${id}-db"
       KURLY_DB_SVC="$dbHost"
-      kurly::mysql "$ns" "$dbHost" "$dbName" "$dbUser"
+      kurly::mysql "$ns" "$dbHost" "$dbName" "$dbUser" || return 1
     else
       dbHost="$(kurly::_param "$primary" dbHost)"; [ -n "$dbHost" ] || dbHost="${id}-db-rw"
       KURLY_DB_SVC="$dbHost"
@@ -1234,12 +1231,12 @@ kurly::provision_deps() {
         *vchord*)
           kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" \
             ghcr.io/immich-app/postgres:17-vectorchord0.4.3-pgvector0.8.1-pgvectors0.3.0 \
-            '"-c", "shared_preload_libraries=vchord.so"'
+            '"-c", "shared_preload_libraries=vchord.so"' || return 1
           ;;
         # pgvector, after vchord because that image already carries it.
-        *vector*) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" docker.io/pgvector/pgvector:pg17 ;;
-        *postgis*) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" docker.io/postgis/postgis:17-3.5 ;;
-        *) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" ;;
+        *vector*) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" docker.io/pgvector/pgvector:pg17 || return 1 ;;
+        *postgis*) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" docker.io/postgis/postgis:17-3.5 || return 1 ;;
+        *) kurly::postgres "$ns" "$dbHost" "$dbName" "$dbUser" || return 1 ;;
       esac
     fi
     fi
@@ -1253,7 +1250,7 @@ kurly::provision_deps() {
   # seaweedfs for each would add a StatefulSet and a rollout wait to a walk that already
   # takes a day, to exercise a path those workloads are explicitly able to skip.
   if [ "$(jq -r --arg id "$id" '.workloads[]|select(.id==$id)|if ((.requires//[])|map(select(.kind=="objectStorage" and .required))|length)>0 then 1 else 0 end' .build/catalog.json)" = 1 ]; then
-    kurly::objectstorage "$ns" "$id"
+    kurly::objectstorage "$ns" "$id" || return 1
   fi
   if [ "$(jq -r --arg id "$id" '.workloads[]|select(.id==$id)|if ((.requires//[])|map(select(.kind=="cache"))|length)>0 then 1 else 0 end' .build/catalog.json)" = 1 ]; then
     redisHost="$(kurly::_param "$primary" redisHost)"; [ -n "$redisHost" ] || redisHost="${id}-cache-headless"
@@ -1268,15 +1265,15 @@ kurly::provision_deps() {
     # meets NOAUTH, and an app sending one meets "Client sent AUTH, but no password
     # is set". So it is read from the catalog per workload rather than defaulted.
     if jq -e --arg id "$id" '.workloads[]|select(.id==$id)|.stages[]|.secretKeys//[]|.[]|select(.generate=="redisUrl")' .build/catalog.json >/dev/null 2>&1; then
-      kurly::cache "$ns" "$redisHost"
+      kurly::cache "$ns" "$redisHost" || return 1
     else
-      kurly::cache "$ns" "$redisHost" ""
+      kurly::cache "$ns" "$redisHost" "" || return 1
     fi
   fi
   for st in $(jq -r --arg id "$id" '.workloads[]|select(.id==$id)|.stages[].id' .build/catalog.json); do
     f="workloads/${id}/${st}.libsonnet"
     secretName="$(kurly::_param "$f" secretName)"; [ -n "$secretName" ] || secretName="$id"
-    kurly::secret "$ns" "$secretName" "$f"
+    kurly::secret "$ns" "$secretName" "$f" || return 1
   done
 }
 
@@ -1287,6 +1284,12 @@ kurly::provision_deps() {
 # the kurly library image are installed/published once by the pipeline before the
 # loop. A custom-resource workload has no controller of its own, so it is
 # fast-check only and this is a no-op.
+#
+# Every caller runs this as `kurly::deep "$id" || …`, and bash switches errexit
+# off for the whole call tree of a command on the left of `||`, so `set -e` stops
+# nothing in here or in any helper it calls. Every step is therefore checked
+# explicitly: an unchecked failure runs on, and a walk that never built the image
+# delivers whatever the registry still holds under the same tag.
 kurly::deep() {
   local id="$1"
   # A separate statement, because within ONE `local` the earlier assignment is not
@@ -1333,19 +1336,19 @@ kurly::deep() {
     return 0
   fi
   echo "== DEEP ${id}: deliver through Flux -> JaaS -> stageset =="
-  kurly::namespace "$ns" >/dev/null
-  kurly::grant_tenant_publish_rbac "$ns"
+  kurly::namespace "$ns" >/dev/null || return 1
+  kurly::grant_tenant_publish_rbac "$ns" || return 1
   # The ServiceAccount the StageSet applies its manifests as (cluster-admin — e2e
   # simplicity, a throwaway cluster).
-  kubectl --namespace="$ns" create serviceaccount stageset-deployer --dry-run=client --output=yaml | kubectl apply --filename=-
+  kubectl --namespace="$ns" create serviceaccount stageset-deployer --dry-run=client --output=yaml | kubectl apply --filename=- || return 1
   kubectl create clusterrolebinding "stageset-deployer-${ns}" --clusterrole=cluster-admin \
-    --serviceaccount="${ns}:stageset-deployer" --dry-run=client --output=yaml | kubectl apply --filename=-
-  kurly::provision_deps "$id" "$ns"
+    --serviceaccount="${ns}:stageset-deployer" --dry-run=client --output=yaml | kubectl apply --filename=- || return 1
+  kurly::provision_deps "$id" "$ns" || return 1
   # And whatever else the workload needs before its own manifests can run — the
   # same file the fast scenario uses, so the two tiers cannot drift again.
-  kurly::prereq "$id" "$ns"
-  kurly::publish_images "$id"
-  kubectl apply --namespace="$ns" --filename=- <<EOF
+  kurly::prereq "$id" "$ns" || return 1
+  kurly::publish_images "$id" || return 1
+  kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata: { name: k8s-libsonnet, namespace: ${ns} }
@@ -1356,11 +1359,11 @@ kind: JsonnetLibrary
 metadata: { name: k8s-libsonnet, namespace: ${ns} }
 spec: { sourceRef: { kind: OCIRepository, name: k8s-libsonnet } }
 EOF
-  kurly::emit_oci_library "$ns" kurly kurly
-  kurly::emit_oci_library "$ns" "kurly-${id}" "kurly-${id}"
-  kurly::wait_ocirepository "$ns" k8s-libsonnet
-  kurly::wait_ocirepository "$ns" kurly
-  kurly::wait_ocirepository "$ns" "kurly-${id}"
+  kurly::emit_oci_library "$ns" kurly kurly || return 1
+  kurly::emit_oci_library "$ns" "kurly-${id}" "kurly-${id}" || return 1
+  kurly::wait_ocirepository "$ns" k8s-libsonnet || return 1
+  kurly::wait_ocirepository "$ns" kurly || return 1
+  kurly::wait_ocirepository "$ns" "kurly-${id}" || return 1
 
   # 360s for the first render, 180s once the artifacts are warm.
   local snippetTries=120
@@ -1396,7 +1399,12 @@ EOF
       hostUsers="+ k.hostUsers()"
       snippetHostUsers=" + kurly.hostUsers()"
     fi
-    ctrl="$(kurly::render "$f" "$hostUsers" | jq -c '[.items[] | select(.kind=="Deployment" or .kind=="StatefulSet" or .kind=="DaemonSet")][0]')"
+    # Checked, because a failed render piped into jq reads as "no controller" and
+    # the stage would be skipped as if it had none.
+    ctrl="$(kurly::render "$f" "$hostUsers" | jq -c '[.items[] | select(.kind=="Deployment" or .kind=="StatefulSet" or .kind=="DaemonSet")][0]')" || {
+      echo "::error::deep ${id}: ${st} did not render"
+      return 1
+    }
     [ "$ctrl" != null ] && [ -n "$ctrl" ] || { echo "== deep: ${st} has no controller, skipping stage =="; continue; }
     deliveredStages=$((deliveredStages + 1))
     kind="$(jq -r '.kind' <<<"$ctrl")"; name="$(jq -r '.metadata.name' <<<"$ctrl")"; apiv="$(jq -r '.apiVersion' <<<"$ctrl")"
@@ -1445,7 +1453,7 @@ EOF
       local addonNs
       for addonNs in $(kurly::render "$f" "$hostUsers" 2>/dev/null \
         | jq -r '[.items[].metadata.namespace // empty] | unique | .[]'); do
-        kurly::namespace "$addonNs" >/dev/null
+        kurly::namespace "$addonNs" >/dev/null || return 1
       done
     else
       nsRewrite=" { items: [ item { metadata+: { namespace: '${ns}' } } for item in rendered.items ] }"
@@ -1465,7 +1473,7 @@ EOF
     else
       echo "== deep: ${id}/${st} is pinned to '${version:-<none>}', which is not a semver — the StageSet declares no spec.version =="
     fi
-    kubectl apply --namespace="$ns" --filename=- <<EOF
+    kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: jaas.metio.wtf/v1
 kind: JsonnetSnippet
 metadata: { name: ${snip}, namespace: ${ns} }
@@ -1503,7 +1511,7 @@ EOF
     kurly::wait_ready "$ns" jsonnetsnippet "$snip" "$snippetTries" \
       || { kurly::diagnose_pipeline "$ns"; echo "::error::deep ${id}: jsonnetsnippet/${snip} never rendered"; return 1; }
     snippetTries=60
-    kubectl apply --namespace="$ns" --filename=- <<EOF
+    kubectl apply --namespace="$ns" --filename=- <<EOF || return 1
 apiVersion: stages.metio.wtf/v1
 kind: StageSet
 metadata: { name: ${snip}, namespace: ${ns} }
@@ -1842,16 +1850,16 @@ kurly::publish_images() {
   if [ -z "${KURLY_LIBRARY_PUBLISHED:-}" ]; then
     echo "== build and push the kurly library image =="
     push="${KURLY_REGISTRY_PUSH}/kurly:${KURLY_IMAGE_TAG}"
-    docker build --quiet --file Containerfile --tag "$push" . >/dev/null
-    _push "$push"
+    docker build --quiet --file Containerfile --tag "$push" . >/dev/null || return 1
+    _push "$push" || return 1
     export KURLY_LIBRARY_PUBLISHED=1
   fi
   local wl
   for wl in "$@"; do
     echo "== build and push the ${wl} workload image =="
     push="${KURLY_REGISTRY_PUSH}/kurly-${wl}:${KURLY_IMAGE_TAG}"
-    docker build --quiet --file workload.Containerfile --build-arg "WORKLOAD=${wl}" --tag "$push" . >/dev/null
-    _push "$push"
+    docker build --quiet --file workload.Containerfile --build-arg "WORKLOAD=${wl}" --tag "$push" . >/dev/null || return 1
+    _push "$push" || return 1
   done
 }
 
