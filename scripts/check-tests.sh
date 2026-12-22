@@ -334,6 +334,13 @@ positive() { # <description> <expression that MUST render>
 }
 
 K="local k = import 'github.com/metio/kurly/main.libsonnet';"
+# A store's volume name is its PVC's identity, so two stores (or a store and the
+# config bundle) that would share one are refused rather than merged into one
+# volume over two claims.
+negative "stores at /data and /store share the volume name store" \
+  "$K k.list(k.worker('w', 'img:1') + k.store('/data', '1Gi') + k.store('/store', '1Gi'))"
+negative "a store at /config beside kurly.config shares the volume name config" \
+  "$K k.list(k.worker('w', 'img:1') + k.store('/a', '1Gi') + k.store('/config', '1Gi') + k.config({ 'a': 'b' }))"
 # uid 0 under runAsNonRoot: the kubelet refuses the container before it starts.
 negative "runAsUser 0 contradicts runAsNonRoot" \
   "$K k.list(k.worker('w', 'img:1') + k.runAs(0))"

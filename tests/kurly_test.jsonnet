@@ -1617,6 +1617,90 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     [[v.name for v in pod.volumes], [m.mountPath for m in pod.containers[0].volumeMounts]],
     [['s'], ['/a', '/b']]
   ),
+  // Every pod volume name is a DNS-1123 label unique within its pod, resolved
+  // from the whole set of volumes, so no source silently replaces another.
+  // volumeOf finds the volume a mount names; a mount naming none fails the test.
+  local podOf(app) = app.deployment.spec.template.spec,
+  local volumeAt(pod, path) =
+    local ms = [m for m in pod.containers[0].volumeMounts if m.mountPath == path];
+    local vs = [v for v in pod.volumes if v.name == ms[0].name];
+    assert std.length(vs) == 1 : 'mount at %s names %d volumes' % [path, std.length(vs)];
+    vs[0],
+  local isLabel(n) =
+    std.length(n) > 0 && std.length(n) <= 63
+    && std.all([std.member('abcdefghijklmnopqrstuvwxyz0123456789-', c) for c in std.stringChars(n)])
+    && n[0] != '-' && n[std.length(n) - 1] != '-',
+  local distinctNames(pod) = std.length(std.set([v.name for v in pod.volumes])) == std.length(pod.volumes),
+  a_scratch_at_store_keeps_the_store_volume: std.assertEqual(
+    local pod = podOf(kurly.worker('w', 'img:1') + kurly.store('/data', '1Gi') + kurly.scratch('/store'));
+    [volumeAt(pod, '/data'), std.objectHas(volumeAt(pod, '/store'), 'emptyDir'), distinctNames(pod)],
+    [{ name: 'store', persistentVolumeClaim: { claimName: 'w-store' } }, true, true]
+  ),
+  a_scratch_at_config_keeps_the_config_volume: std.assertEqual(
+    local pod = podOf(kurly.worker('w', 'img:1') + kurly.config({ 'a.conf': 'x' }, '/etc/app') + kurly.scratch('/config'));
+    [volumeAt(pod, '/etc/app'), std.objectHas(volumeAt(pod, '/config'), 'emptyDir'), distinctNames(pod)],
+    [{ name: 'config', configMap: { name: 'w-config' } }, true, true]
+  ),
+  // A stage that keeps its state in a scratch at /config adapts with kurly.config.
+  a_config_composes_onto_a_scratch_config_stage: std.assertEqual(
+    local pod = podOf((import '../workloads/habitat/server.libsonnet')() + kurly.config({ 'a.conf': 'x' }, '/etc/app'));
+    [volumeAt(pod, '/etc/app').configMap, distinctNames(pod)],
+    [{ name: 'habitat-config' }, true]
+  ),
+  a_secret_named_store_keeps_the_store_volume: std.assertEqual(
+    local pod = podOf(kurly.worker('w', 'img:1') + kurly.store('/data', '1Gi') + kurly.secretMount('store', '/s'));
+    [volumeAt(pod, '/data').name, volumeAt(pod, '/data').persistentVolumeClaim, volumeAt(pod, '/s').secret.secretName, distinctNames(pod)],
+    ['store', { claimName: 'w-store' }, 'store', true]
+  ),
+  a_dotted_secret_name_is_a_valid_volume_name: std.assertEqual(
+    local pod = podOf(kurly.worker('w', 'img:1') + kurly.secretMount('tls.example', '/tls'));
+    [volumeAt(pod, '/tls').name, volumeAt(pod, '/tls').secret.secretName],
+    ['tls-example', 'tls.example']
+  ),
+  secrets_sanitising_alike_stay_apart_in_any_order: std.assertEqual(
+    local names(app) = local pod = podOf(app); [volumeAt(pod, '/x').secret.secretName, volumeAt(pod, '/x').name, volumeAt(pod, '/y').name, distinctNames(pod), std.length(pod.volumes)];
+    local w = kurly.worker('w', 'img:1');
+    local ab = names(w + kurly.secretMount('a.b', '/x') + kurly.secretMount('a-b', '/y'));
+    local ba = names(w + kurly.secretMount('a-b', '/y') + kurly.secretMount('a.b', '/x'));
+    [ab == ba, ab[0], ab[3], ab[4], ab[1] != ab[2], isLabel(ab[1]), isLabel(ab[2])],
+    [true, 'a.b', true, 2, true, true, true]
+  ),
+  long_and_empty_names_are_bounded_labels: std.assertEqual(
+    local pod = podOf(kurly.worker('w', 'img:1')
+                      + kurly.secretMount(std.join('', ['s' for i in std.range(1, 253)]), '/s')
+                      + kurly.scratch('/' + std.join('/', ['segment' for i in std.range(1, 10)]))
+                      + kurly.scratch('/'));
+    [std.all([isLabel(v.name) for v in pod.volumes]), std.length(pod.volumes), distinctNames(pod)],
+    [true, 3, true]
+  ),
+  mount_paths_sanitising_alike_stay_apart: std.assertEqual(
+    local pod = (kurly.daemon('d', 'img:1') + kurly.scratch('/a.b') + kurly.scratch('/a-b')
+                 + kurly.hostPath('/var/log') + kurly.hostPath('/var-log')).daemonset.spec.template.spec;
+    [
+      std.length(pod.volumes),
+      distinctNames(pod),
+      std.objectHas(volumeAt(pod, '/a.b'), 'emptyDir'),
+      std.objectHas(volumeAt(pod, '/a-b'), 'emptyDir'),
+      volumeAt(pod, '/var/log').hostPath.path,
+      volumeAt(pod, '/var-log').hostPath.path,
+    ],
+    [4, true, true, true, '/var/log', '/var-log']
+  ),
+  stateful_templates_keep_their_names_beside_a_scratch_at_store: std.assertEqual(
+    local set = (kurly.stateful('db', 'img:1') + kurly.store('/data', '1Gi') + kurly.store('/var/lib/x', '1Gi') + kurly.scratch('/store')).statefulset.spec;
+    local templates = [t.metadata.name for t in set.volumeClaimTemplates];
+    local volumes = [v.name for v in set.template.spec.volumes];
+    local mounts = { [m.mountPath]: m.name for m in set.template.spec.containers[0].volumeMounts };
+    [templates, mounts['/data'], mounts['/var/lib/x'], std.member(volumes, mounts['/store']), mounts['/store'] != 'store'],
+    [['store', 'var-lib-x'], 'store', 'var-lib-x', true, true]
+  ),
+  postal_mounts_a_dotted_secret_in_its_init_container: std.assertEqual(
+    local pod = podOf((import '../workloads/postal/server.libsonnet')(secretName='postal.mail'));
+    local init = [c for c in pod.initContainers if c.name == 'initialize'][0];
+    local vol = [v for v in pod.volumes if std.objectHas(v, 'secret') && v.secret.secretName == 'postal.mail'][0];
+    [init.volumeMounts[0].name == vol.name, isLabel(vol.name)],
+    [true, true]
+  ),
   // A cloud load balancer is configured through Service annotations and nothing
   // else, and the keys differ per provider — kurly cannot know them, so a
   // Service that cannot carry them cannot be a working LoadBalancer anywhere.
