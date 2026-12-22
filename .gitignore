@@ -20,4 +20,5 @@ docs/assets/catalog.json
 docs/static/catalog.json
 docs/static/js/alpine.min.js
 catalog/*.gen.libsonnet.partial
+catalog/*.gen.libsonnet.next
 /.build/
