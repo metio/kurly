@@ -409,3 +409,38 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# gen-bsi records a stage as judged only when its dry run was admitted, and
+# judges a stage that stamps its own namespace in the probe namespace. Driven
+# through a stub kubectl (tests/gen-bsi/kubectl) that refuses a namespace
+# mismatch the way kubectl's client does. spegel/mirror installs into `spegel`;
+# valkey/cache stamps no namespace and is the control.
+bsi_dir="$(mktemp -d)"
+bsi_out="${bsi_dir}/bsi.gen.libsonnet"
+touch vendor/.kurly-vendored
+gen_bsi() {
+  PATH="${PWD}/tests/gen-bsi:${PATH}" KURLY_BSI_SETTLE=0 KURLY_BSI_OUT="$bsi_out" \
+    KURLY_BSI_STAGES="spegel/mirror valkey/cache" "$@" bash scripts/gen-bsi.sh >"${bsi_dir}/log" 2>&1
+}
+bsi_fail() {
+  echo "::error::gen-bsi: $1"
+  sed 's/^/  /' "${bsi_dir}/log"
+  [ -f "$bsi_out" ] && sed 's/^/  /' "$bsi_out"
+  exit 1
+}
+bsi_key() { jsonnet "$bsi_out" | jq -c --arg k "$1" '.[$k]'; }
+
+gen_bsi env || bsi_fail "the stub run exited non-zero"
+[ "$(bsi_key spegel/mirror)" = '["stub-policy"]' ] || bsi_fail "spegel/mirror was not judged in the probe namespace"
+[ "$(bsi_key valkey/cache)" = '["stub-policy"]' ] || bsi_fail "the control stage lost its verdict"
+
+rm -f "$bsi_out"
+gen_bsi env KUBECTL_STUB_REFUSE=spegel || bsi_fail "a run with one refused stage exited non-zero"
+[ "$(bsi_key spegel/mirror)" = 'null' ] || bsi_fail "a refused dry run was recorded as a verdict"
+[ "$(bsi_key valkey/cache)" = '["stub-policy"]' ] || bsi_fail "the control stage lost its verdict"
+
+rm -f "$bsi_out"
+if gen_bsi env KUBECTL_STUB_SILENT=1; then bsi_fail "a run that parsed no policy name passed"; fi
+[ ! -f "$bsi_out" ] || bsi_fail "a run that parsed no policy name wrote its file"
+rm -rf "$bsi_dir"
+echo "ok: gen-bsi judges only admitted dry runs, in the probe namespace"

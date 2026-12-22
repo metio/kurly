@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: The kurly Authors
+# SPDX-License-Identifier: 0BSD
+
+# A stand-in for kubectl that answers exactly the calls scripts/gen-bsi.sh makes,
+# so check-tests can drive the generator without a cluster.
+#
+# A server-side dry run behaves like the real client in the one respect the
+# generator must survive: an object whose own namespace differs from --namespace
+# is refused before it reaches admission. Otherwise every request draws one Warn
+# warning in the API server's format.
+#
+#   KUBECTL_STUB_REFUSE=<text>  refuse any dry run whose input contains <text>,
+#                               with a message no known pattern matches
+#   KUBECTL_STUB_SILENT=1       admit every dry run without a warning
+set -euo pipefail
+
+case "${1:-}" in
+  config)
+    echo kind-gen-bsi-test
+    exit 0
+    ;;
+  create)
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: stub\n'
+    exit 0
+    ;;
+  delete) exit 0 ;;
+  apply) ;;
+  *)
+    echo "kubectl stub: unexpected call: $*" >&2
+    exit 2
+    ;;
+esac
+
+namespace="" file="" dryrun=false
+for arg in "$@"; do
+  case "$arg" in
+    --namespace=*) namespace="${arg#--namespace=}" ;;
+    --filename=*) file="${arg#--filename=}" ;;
+    --dry-run=server) dryrun=true ;;
+  esac
+done
+
+if ! $dryrun; then
+  if [ "$file" = "-" ]; then cat >/dev/null; fi
+  exit 0
+fi
+
+other="$(jq -r --arg ns "$namespace" \
+  '[.items[] | .metadata.namespace // empty | select(. != $ns)] | first // empty' "$file")"
+if [ -n "$other" ]; then
+  echo "error: the namespace from the provided object \"${other}\" does not match the namespace \"${namespace}\". You must pass '--namespace=${other}' to perform this operation." >&2
+  exit 1
+fi
+if [ -n "${KUBECTL_STUB_REFUSE:-}" ] && grep -q "$KUBECTL_STUB_REFUSE" "$file"; then
+  echo "error: stub refusal no pattern knows" >&2
+  exit 1
+fi
+if [ "${KUBECTL_STUB_SILENT:-}" != "1" ]; then
+  echo "Warning: ValidatingAdmissionPolicy 'stub-policy' with binding 'stub-policy-binding' denied request: stub" >&2
+fi
+exit 0
