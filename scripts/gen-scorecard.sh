@@ -43,15 +43,23 @@ export LC_ALL=C
 # needs rather than on somebody having remembered to render it first.
 [ -f .build/catalog.json ] || gen-catalog >/dev/null
 
-only="${WORKLOADS:-}"
+only="$(printf '%s\n' "${WORKLOADS:-}" | tr ' ' '\n' | grep -v '^$' || true)"
 out=catalog/scorecard.gen.libsonnet
 # Written progressively next to the output: a sweep over five hundred projects is
 # measured in minutes, and a run interrupted near the end must not throw away its
-# answers. The next run reads whatever is here and resumes.
+# answers. The partial holds ONLY answers a run obtained and is append-only, so
+# a run interrupted twice keeps the first run's answers, and the next run asks
+# only what is not in it. Entries carried from earlier runs — outside the
+# requested subset, or a project deps.dev did not answer — are written once, when
+# the run completes, so a resumed run asks an unanswered project again.
 tmp="${out}.partial"
 previous="$(mktemp)"
-partial="$(mktemp --suffix=.libsonnet)"
+partial="$(mktemp)"
 trap 'rm -f "$previous" "$partial"' EXIT
+
+# Exact membership in a newline-separated list: `calibre` is not in
+# `calibre-web`, which a word or prefix match says it is.
+inList() { grep -Fxq -- "$1" <<<"$2"; }
 
 closePartial() {
   [ -f "$tmp" ] || return 1
@@ -60,6 +68,13 @@ closePartial() {
   jsonnet "$partial" 2>/dev/null
 }
 
+# A partial cut off in the middle of an entry no longer closes into an object,
+# and an append-only file that is broken once stays broken. Start over.
+if [ -f "$tmp" ] && ! closePartial >/dev/null; then
+  echo "partial file ${tmp} does not parse; starting over" >&2
+  rm -f "$tmp"
+fi
+
 {
   if [ -f "$out" ]; then jsonnet "$out" 2>/dev/null || echo '{}'; else echo '{}'; fi
   closePartial || echo '{}'
@@ -67,31 +82,52 @@ closePartial() {
 
 answered_already=""
 if [ -f "$tmp" ]; then
-  answered_already="$(closePartial | jq --raw-output 'keys[]' 2>/dev/null | paste -sd' ' - || true)"
-  [ -z "$answered_already" ] || echo "resuming: $(wc -w <<<"$answered_already") workloads already answered by the interrupted run" >&2
+  answered_already="$(closePartial | jq --raw-output 'keys[]')"
+  [ -z "$answered_already" ] || echo "resuming: $(wc -l <<<"$answered_already" | tr -d ' ') workloads already answered by the interrupted run" >&2
 fi
 
-# One project, answered by deps.dev. Emits a JSON object; an empty one means it
-# did not answer, which is different from answering that it does not know the
-# project.
+# One entry on one line, in a fixed field order with the checks sorted by name,
+# every value through tojson: jsonnet sorts an object's fields when it reads a
+# carried entry back, so only a canonical layout lets a carried entry come out
+# exactly as it went in, and a subset run rewrite nothing but what it asked.
+canonical='
+  . as $e
+  | ["repo","score","date","commit","stars","checks"] as $order
+  | ($e + (if $e.checks then {checks: ($e.checks | to_entries | sort_by(.key) | from_entries)} else {} end)) as $e
+  | [($order + (($e | keys) - $order))[] | select($e[.] != null) | "\(. | tojson): \($e[.] | tojson)"]
+  | "{ " + join(", ") + " }"'
+
+# One project, answered by deps.dev. Emits a JSON object, telling three answers
+# apart: {"unreachable":true} when deps.dev did not answer (a transport failure,
+# an unexpected status, a body that is not a project), {} when it answered with
+# nothing to record (it does not know the project, or knows it without a
+# Scorecard), and the entry otherwise. Only the first keeps the previous entry:
+# a project that lost its Scorecard must not keep a stale score forever.
 ask() {
-  local url="$1" key="" body=""
+  local url="$1" key="" response="" status="" body=""
   case "$url" in
     https://github.com/*) key="github.com/${url#https://github.com/}" ;;
     https://gitlab.com/*) key="gitlab.com/${url#https://gitlab.com/}" ;;
     https://bitbucket.org/*) key="bitbucket.org/${url#https://bitbucket.org/}" ;;
     # Every other forge — Codeberg, a self-hosted Forgejo, SourceForge — is not
     # indexed there. Left unasked rather than asked and misreported.
-    *) return 0 ;;
+    *) echo '{}'; return 0 ;;
   esac
   key="${key%/}"
   key="${key%.git}"
-  body="$(curl --silent --show-error --location --max-time 30 \
-    "https://api.deps.dev/v3alpha/projects/${key//\//%2F}" 2>/dev/null || true)"
-  # A project deps.dev has never seen answers 404 with an error object; a project
-  # it knows but Scorecard has not run against answers 200 with no scorecard.
-  # Only the second is worth recording, and neither is a failure.
-  jq --exit-status '.projectKey.id' >/dev/null 2>&1 <<<"$body" || return 0
+  if ! response="$(curl --silent --show-error --location --max-time 30 --write-out '\n%{http_code}' \
+    "https://api.deps.dev/v3alpha/projects/${key//\//%2F}" 2>/dev/null)"; then
+    echo '{"unreachable":true}'
+    return 0
+  fi
+  status="${response##*$'\n'}"
+  body="${response%$'\n'*}"
+  case "$status" in
+    404) echo '{}'; return 0 ;;
+    200) ;;
+    *) echo '{"unreachable":true}'; return 0 ;;
+  esac
+  jq --exit-status '.projectKey.id' >/dev/null 2>&1 <<<"$body" || { echo '{"unreachable":true}'; return 0; }
   jq --compact-output '
     if .scorecard == null then {} else {
       repo: .projectKey.id,
@@ -103,10 +139,12 @@ ask() {
     } end' <<<"$body"
 }
 
+# Every workload with an upstream, before any subset is taken: the output is
+# written over this list, so an entry for a workload the catalogue no longer
+# lists is not carried.
 targets="$(jq --raw-output '.workloads[] | select(.upstream.repo != null) | "\(.id)\t\(.upstream.repo)"' .build/catalog.json | LC_ALL=C sort)"
-[ -z "$only" ] || targets="$(printf '%s\n' "$targets" | grep -E "^($(printf '%s\n' "$only" | tr ' ' '|'))	" || true)"
 
-[ -f "$tmp" ] || {
+header() {
   printf '// %s: The kurly Authors\n' 'SPDX-FileCopyrightText'
   printf '// %s: 0BSD\n\n' 'SPDX-License-Identifier'
   printf '// Generated by scripts/gen-scorecard.sh from deps.dev — do not edit;\n'
@@ -119,23 +157,62 @@ targets="$(jq --raw-output '.workloads[] | select(.upstream.repo != null) | "\(.
   printf '//\n'
   printf '// Absent means not asked, or a forge deps.dev does not index. Never a bad score.\n'
   printf '{\n'
-} > "$tmp"
+}
+[ -f "$tmp" ] || header > "$tmp"
 
 asked=0
 answered=0
+outside=0
+ids=""
+carry=""
+kept=""
 while IFS=$'\t' read -r id repo; do
   [ -n "$id" ] || continue
-  case " $answered_already " in *" $id "*) continue ;; esac
+  ids="${ids}${id}"$'\n'
+  inList "$id" "$answered_already" && continue
+  if [ -n "$only" ] && ! inList "$id" "$only"; then
+    outside=$((outside + 1))
+    carry="${carry}${id}"$'\n'
+    continue
+  fi
   asked=$((asked + 1))
-  result="$(ask "$repo" || true)"
-  if [ -n "$result" ] && [ "$result" != "{}" ]; then
-    printf "  '%s': %s,\n" "$id" "$(jq --compact-output 'to_entries|map("\(.key): \(.value|tojson)")|join(", ")|"{ " + . + " }"' <<<"$result" | jq --raw-output .)" >> "$tmp"
+  result="$(ask "$repo")"
+  if [ "$result" = '{"unreachable":true}' ]; then
+    kept="${kept}${id} "
+    carry="${carry}${id}"$'\n'
+  elif [ "$result" != "{}" ]; then
+    printf "  %s: %s,\n" "$(jq --raw-output --null-input --arg id "$id" '$id | tojson')" "$(jq --raw-output "$canonical" <<<"$result")" >> "$tmp"
     answered=$((answered + 1))
   fi
 done <<<"$targets"
 
-printf '}\n' >> "$tmp"
-mv "$tmp" "$out"
-jsonnetfmt --in-place "$out"
+{
+  header
+  jq --raw-output \
+    --argjson fresh "$(closePartial)" \
+    --argjson ids "$(printf '%s' "$ids" | jq -R . | jq -s .)" \
+    --argjson carry "$(printf '%s' "$carry" | jq -R . | jq -s .)" '
+    . as $previous
+    | $ids[]
+    | . as $id
+    | ($fresh[$id] // (if ($carry | index([$id])) then $previous[$id] else null end)) as $e
+    | select($e != null)
+    | "  \($id | tojson): \($e | '"$canonical"'),"' "$previous"
+  printf '}\n'
+} > "${out}.next"
+jsonnetfmt --in-place "${out}.next"
+mv "${out}.next" "$out"
+# Only once the output holds every answer may the partial go: a kill before this
+# leaves a partial whose answers the next run resumes from.
+rm -f "$tmp"
 
-echo "wrote ${out}: asked ${asked} projects, ${answered} answered with a Scorecard"
+echo "wrote ${out}: asked ${asked} projects, ${answered} answered with a Scorecard, ${outside} carried outside WORKLOADS, $(wc -w <<<"$kept" | tr -d ' ') kept unanswered"
+# A warning rather than a failure: this runs in the middle of the weekly
+# catalogue refresh, and one deps.dev timeout must not stop the generators after
+# it. A kept entry still names the date its scan ran, so it does not misstate
+# its age.
+[ -z "$kept" ] || {
+  echo "::warning::deps.dev did not answer for: $(printf '%s\n' "$kept" | tr ' ' '\n' | grep -v '^$' | sort | paste -sd' ' -)"
+  echo "::warning::their previous entries were kept — rerun once deps.dev answers"
+}
+exit 0
