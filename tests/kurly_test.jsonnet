@@ -1599,6 +1599,29 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     .statefulset.spec.volumeClaimTemplates[0].metadata,
     { name: 'store' }
   ),
+  // k8up selects claims by annotation, and a StatefulSet's claims are minted
+  // from its volumeClaimTemplates, so the marker must ride on the template or
+  // the per-pod claims are never backed up (or never excluded).
+  k8up_marks_a_volume_claim_template: std.assertEqual(
+    (kurly.stateful('s', 'img:1') + kurly.store('/data', '5Gi') + kurly.backup.k8up())
+    .statefulset.spec.volumeClaimTemplates[0].metadata,
+    { name: 'store', annotations: { 'k8up.io/backup': 'true' } }
+  ),
+  exclude_marks_a_volume_claim_template: std.assertEqual(
+    (kurly.stateful('s', 'img:1') + kurly.store('/data', '5Gi') + kurly.backup.exclude())
+    .statefulset.spec.volumeClaimTemplates[0].metadata,
+    { name: 'store', annotations: { 'k8up.io/backup': 'false' } }
+  ),
+  a_consumer_annotation_wins_over_the_backup_marker_on_a_template: std.assertEqual(
+    (kurly.stateful('s', 'img:1') + kurly.store('/data', '5Gi', annotations={ 'k8up.io/backup': 'false' }) + kurly.backup.k8up())
+    .statefulset.spec.volumeClaimTemplates[0].metadata,
+    { name: 'store', annotations: { 'k8up.io/backup': 'false' } }
+  ),
+  k8up_marks_every_volume_claim_template: std.assertEqual(
+    [t.metadata.annotations for t in (kurly.stateful('s', 'img:1') + kurly.store('/a', '1Gi') + kurly.store('/b', '1Gi') + kurly.backup.k8up())
+                                    .statefulset.spec.volumeClaimTemplates],
+    [{ 'k8up.io/backup': 'true' }, { 'k8up.io/backup': 'true' }]
+  ),
   // Kubernetes keys a pod's volumes by name and a container's mounts by path, so
   // re-declaring one the workload already has must override it — not collide
   // with it, which the apiserver rejects outright and no consumer can work

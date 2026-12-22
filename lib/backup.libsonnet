@@ -25,6 +25,16 @@
 // decided; an annotation saying `k8up.io/backup: "true"` is a decision somebody
 // can read, and it survives the day the namespace default flips.
 //
+// ON A STATEFULSET the marker lands on the volumeClaimTemplates, because those
+// are what the per-pod claims are minted from. Two limits follow from the
+// template being immutable. Composing k8up() or exclude() onto a StatefulSet
+// that is already running changes its template, so the next apply is rejected;
+// the recovery is `kubectl delete statefulset <name> --cascade=orphan`, which
+// keeps the pods and claims, then the apply. And the controller never
+// re-annotates a claim it already created, so the existing claims need
+// `kubectl annotate pvc <claim> k8up.io/backup=…` by hand; only claims created
+// after the change inherit the marker.
+//
 // NEITHER RESTORES. A backup nobody has restored is a guess, and restoring is an
 // operation rather than a steady state — you run it once, at the worst possible
 // moment, against a repository. So it stays a workload of its own

@@ -336,6 +336,7 @@ local exclusionConflicts(exclusive) = [
   // the StatefulSet names each volumeClaimTemplate by the same rule the pod's
   // store volume is named, so mounts and templates stay in lockstep.
   storeAnnotations:: storeAnnotations,
+  claimAnnotations:: claimAnnotations,
   volumeName:: volumeName,
 
   // core carries everything common to all workload kinds.

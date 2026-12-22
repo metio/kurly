@@ -52,15 +52,19 @@ function(name, image)
           // Annotations reach the claim here exactly as they do on the Deployment
           // path: several CSI drivers take their configuration through PVC
           // annotations alone, so losing them provisions a different volume
-          // rather than the same one with less decoration.
+          // rather than the same one with less decoration. A backup scheme's
+          // claim marker merges under them, as on the Deployment path, because
+          // the operator selects the per-pod claims these templates mint.
           //
           // Labels are deliberately NOT added, unlike the Deployment path. A
           // StatefulSet's volumeClaimTemplates are immutable, so emitting labels
           // would change the template of every stateful workload already running
           // and make the next `kubectl apply` fail — a breaking change bought
-          // for decoration. Annotations only change the template of a consumer
-          // who asked for them, and who is getting nothing today.
-          metadata: { name: storeVol(i, cfg.stores[i]) } + base.storeAnnotations(cfg.stores[i]),
+          // for decoration. Annotations change the template only of a consumer
+          // who composed a store annotation or a backup marker, and that change
+          // is equally rejected on a running set: backup.libsonnet states the
+          // recovery.
+          metadata: { name: storeVol(i, cfg.stores[i]) } + base.claimAnnotations(cfg.stores[i], cfg.backup),
           spec: std.prune({
             accessModes: cfg.stores[i].accessModes,
             resources: { requests: { storage: cfg.stores[i].size } },
