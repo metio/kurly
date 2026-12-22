@@ -114,6 +114,7 @@ sleep "${KURLY_BSI_SETTLE:-10}"
 
 echo "== asking the API server about every stage =="
 judged=0
+recorded=0
 unevaluated=""
 : > "${work}/entries"
 {
@@ -152,9 +153,14 @@ for dir in workloads/*/; do
     # Judge the objects the policies can see. A stage that mixes a custom
     # resource with a ServiceAccount had the whole apply rejected for the CRD it
     # needs, taking the judgeable half with it — so the in-scope objects are
-    # applied on their own.
-    jq --arg re "^(${inScopeKinds})$" \
-      '{apiVersion, kind, items: [.items[] | select(.kind | test($re))]}' \
+    # applied on their own. Each is moved into the probe namespace: kubectl
+    # refuses, before admission, an object whose own namespace differs from
+    # --namespace, so a stage installing into its own (spegel into `spegel`)
+    # would never be asked. No binding selects by namespace and no validation
+    # reads it, so the move changes no verdict.
+    jq --arg re "^(${inScopeKinds})$" --arg ns "$ns" \
+      '{apiVersion, kind, items: [.items[] | select(.kind | test($re))
+        | if .metadata.namespace then .metadata.namespace = $ns else . end]}' \
       "$render" > "${render}.inscope"
     # Nothing in scope at all — a stage that is only custom resources. Applying
     # an empty list succeeds and draws no warnings, which would be written here
@@ -164,12 +170,18 @@ for dir in workloads/*/; do
     if [ "$(jq '.items | length' "${render}.inscope")" -eq 0 ]; then
       continue
     fi
-    warnings="$(kubectl apply --namespace="$ns" --dry-run=server --filename="${render}.inscope" 2>&1 >/dev/null || true)"
-    if grep -q 'no matches for kind\|failed to create typed patch object\|is invalid' <<<"$warnings"; then
+    # Only an admitted dry run is a verdict. Any refusal — a missing CRD, an
+    # invalid object, a message nobody anticipated — leaves the stage unjudged,
+    # because an empty warning list from a refused request would read as
+    # "violates nothing".
+    if warnings="$(kubectl apply --namespace="$ns" --dry-run=server --filename="${render}.inscope" 2>&1 >/dev/null)"; then rc=0; else rc=$?; fi
+    if [ "$rc" -ne 0 ]; then
+      echo "not judged: ${id}/${stage}: $(head -n 1 <<<"$warnings")" >&2
       unevaluated="${unevaluated}${id}/${stage} "
       continue
     fi
-    names="$(grep -oP "ValidatingAdmissionPolicy '\K[^']+" <<<"$warnings" | sort -u | paste -sd' ' - || true)"
+    names="$(sed -n "s/.*ValidatingAdmissionPolicy '\([^']*\)'.*/\1/p" <<<"$warnings" | sort -u | paste -sd' ' - || true)"
+    recorded=$((recorded + $(wc -w <<<"$names")))
     printf "  '%s/%s': [" "$id" "$stage" >> "${work}/entries"
     first=true
     for policy in $names; do
@@ -189,16 +201,25 @@ done
 # way as paths and the other way as keys.
 LC_ALL=C sort "${work}/entries" >> "${work}/out.libsonnet"
 printf '}\n' >> "${work}/out.libsonnet"
-mv "${work}/out.libsonnet" "$out"
-jsonnetfmt --in-place "$out"
 
+# Both checks run before the file is replaced, so a broken run leaves the
+# committed verdicts as they were.
 if [ "$judged" = 0 ]; then
   echo "::error::no stage could be judged at all — that is a broken run (an unusable vendor tree or an API server that never answered), not a catalogue with nothing to report" >&2
   exit 1
 fi
+# Every stage judged and not one policy name read back: the warning format
+# changed under the parser, or the bindings were not in force. Either way each
+# entry would claim "violates nothing" without anybody having checked.
+if [ "$recorded" = 0 ]; then
+  echo "::error::$judged stages judged and not one policy name recorded — the warning format no longer matches the parser, or the Warn bindings were not in force" >&2
+  exit 1
+fi
+mv "${work}/out.libsonnet" "$out"
+jsonnetfmt --in-place "$out"
 echo "wrote ${out}: ${judged} stages judged against $(jq 'length' "${work}/names.json") policies"
 [ -n "$unevaluated" ] && {
-  echo "not judged (no CRD here, or no default render): $(printf '%s\n' "$unevaluated" | tr ' ' '\n' | grep -v '^$' | sort | paste -sd' ' -)"
+  echo "not judged (no CRD here, no default render, or the dry run was refused): $(printf '%s\n' "$unevaluated" | tr ' ' '\n' | grep -v '^$' | sort | paste -sd' ' -)"
 }
 
 # With KURLY_BSI_CHECK=1 this is the pull-request gate rather than the generator,
