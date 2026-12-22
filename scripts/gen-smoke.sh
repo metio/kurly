@@ -325,7 +325,7 @@ while IFS=$'\t' read -r id stages db cache objstore; do
   for stage in "${arr[@]}"; do
     file="workloads/${id}/${stage}.libsonnet"
     [ -f "$file" ] || { echo "::error::${file} referenced by the catalog does not exist"; exit 1; }
-    secretName="$(param "$file" secretName)"; [ -n "$secretName" ] || secretName="$id"
+    secretName="$(param "${id}/${stage}" secretName)"; [ -n "$secretName" ] || secretName="$id"
     boot_lines+="kurly::secret \"\$ns\" ${secretName} ${file}"$'\n'
     ex="$(extra_for "${id}/${stage}")"
     pa="$(params_for "${id}/${stage}")"

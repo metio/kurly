@@ -409,3 +409,33 @@ if [ -n "$orphans" ]; then
   exit 1
 fi
 echo "ok: every smoke scenario has a workload"
+
+# gen-smoke names a dependency-backed stage's Secret after the stage's own
+# secretName default, read from the catalogue by its <workload>/<stage> key, and
+# falls back to the workload id only when the stage declares none. The generator
+# uses repo-relative paths only, so it runs against a fixture tree: one workload
+# with a database dependency, a stage whose default differs from the id, and a
+# stage without one.
+smoke_fixture="$(mktemp -d)"
+mkdir -p "$smoke_fixture/.build" "$smoke_fixture/hack/smoke" "$smoke_fixture/workloads/dep"
+: >"$smoke_fixture/workloads/dep/app.libsonnet"
+: >"$smoke_fixture/workloads/dep/plain.libsonnet"
+echo '{}' >"$smoke_fixture/hack/smoke/extra.json"
+cat >"$smoke_fixture/.build/catalog.json" <<'JSON'
+{"workloads": [{"id": "dep", "requires": [{"kind": "database", "required": true, "engine": "postgresql"}],
+  "stages": [
+    {"id": "app", "importPath": "github.com/metio/kurly/workloads/dep/app.libsonnet", "posture": {"runsAsRoot": false},
+     "args": [{"name": "secretName", "default": "custom-sec"}]},
+    {"id": "plain", "importPath": "github.com/metio/kurly/workloads/dep/plain.libsonnet", "posture": {"runsAsRoot": false}, "args": []}]}]}
+JSON
+(cd "$smoke_fixture" && bash "$OLDPWD/scripts/gen-smoke.sh" >/dev/null) \
+  || { echo "::error::gen-smoke failed on the secretName fixture" >&2; exit 1; }
+smoke_out="$smoke_fixture/hack/smoke/scenario-dep.sh"
+if ! grep -qx 'kurly::secret "$ns" custom-sec workloads/dep/app.libsonnet' "$smoke_out" \
+  || ! grep -qx 'kurly::secret "$ns" dep workloads/dep/plain.libsonnet' "$smoke_out"; then
+  echo "::error::gen-smoke did not take a stage's secretName from the catalogue" >&2
+  grep 'kurly::secret' "$smoke_out" >&2
+  exit 1
+fi
+rm -rf "$smoke_fixture"
+echo "ok: gen-smoke reads a stage's secretName by its <workload>/<stage> key"
