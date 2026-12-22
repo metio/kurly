@@ -217,6 +217,41 @@ scan_one() { # <key> <manifest-b64> <member-count>
 export -f scan_one
 export THRESHOLD
 
+# Prove the floor fails closed: kubesec answering without a valid score (an
+# empty array, a parse error, nothing at all) must FAIL, a negative score must be
+# read as a score, and a passing one must pass. Each case runs scan_one through
+# `bash -c`, the same shell options the xargs child below gives it.
+echo "== the kubesec floor fails without a score =="
+stubdir="$(mktemp -d)"
+trap 'rm -rf "$workdir" "$badpair" "$badsecret" "$badimage" "$stubdir"' EXIT
+cat > "$stubdir/kubesec" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' "${KUBESEC_STUB_OUT:-}"
+exit "${KUBESEC_STUB_RC:-0}"
+STUB
+chmod +x "$stubdir/kubesec"
+probe_b64="$(printf '{}' | base64 | tr -d '\n')"
+stub_scan() { # <stdout> <exit> — prints scan_one's stderr, returns its status
+  # Deliberate order: stderr goes to the captured stdout, stdout is discarded.
+  # shellcheck disable=SC2069
+  PATH="$stubdir:$PATH" KUBESEC_STUB_OUT="$1" KUBESEC_STUB_RC="$2" \
+    bash -c 'scan_one "$@"' _ probe "$probe_b64" 1 2>&1 >/dev/null
+}
+for c in '[]|0' 'Invalid input|1' '|1' '[{"valid":false,"score":0}]|2'; do
+  if stub_scan "${c%|*}" "${c##*|}" >/dev/null; then
+    echo "::error::kubesec floor: output '${c%|*}' (exit ${c##*|}) passed without a score" >&2
+    exit 1
+  fi
+done
+if err="$(stub_scan '[{"valid":true,"score":-31}]' 2)" || [[ "$err" != *"scored -31"* ]]; then
+  echo "::error::kubesec floor: a score of -31 was not judged as a score: ${err}" >&2
+  exit 1
+fi
+if ! err="$(stub_scan '[{"valid":true,"score":7}]' 0)"; then
+  echo "::error::kubesec floor: a score of 7 failed: ${err}" >&2
+  exit 1
+fi
+
 # Scan the representatives in parallel across cores. Each line is
 # <key><TAB><manifest-b64><TAB><count>; the child splits it and scans.
 fail=0
