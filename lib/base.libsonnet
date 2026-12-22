@@ -74,12 +74,12 @@ local pdbManifest(name, spec, selectorLabels, labels) = std.prune({
   },
 });
 
-local hpaManifest(name, spec, labels) = {
+local hpaManifest(name, spec, controllerKind, labels) = {
   apiVersion: 'autoscaling/v2',
   kind: 'HorizontalPodAutoscaler',
   metadata: { name: name, labels: labels },
   spec: {
-    scaleTargetRef: { apiVersion: 'apps/v1', kind: 'Deployment', name: name },
+    scaleTargetRef: { apiVersion: 'apps/v1', kind: controllerKind, name: name },
     minReplicas: spec.minReplicas,
     maxReplicas: spec.maxReplicas,
     metrics:
@@ -746,7 +746,7 @@ local exclusionConflicts(exclusive) = [
     pdb::
       if this.config.pdb == null then null else pdbManifest(this.config.name, this.config.pdb, this.selectorLabels, this.labels),
     hpa::
-      if this.config.hpa == null then null else hpaManifest(this.config.name, this.config.hpa, this.labels),
+      if this.config.hpa == null then null else hpaManifest(this.config.name, this.config.hpa, this.controllerKind, this.labels),
     // The workload's firewall, rendered by the composed kurly.network variant
     // (Kubernetes/Calico/Cilium) from its neutral allow-list. The variant builder
     // always unions in the requiredEgress a sidecar declared (e.g. apiserver

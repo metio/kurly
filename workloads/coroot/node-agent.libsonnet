@@ -11,7 +11,7 @@
 //   kurly.list([server(), agent()])
 //
 // Serves its metrics on :80 — point Prometheus at it, or compose
-// kurly.serviceMonitor() if the Prometheus Operator is doing the scraping.
+// kurly.podMonitor() if the Prometheus Operator is doing the scraping.
 //
 // THIS ONE IS PRIVILEGED, AND THERE IS NO SMALLER VERSION. It attaches eBPF
 // programs that trace every container's syscalls and network activity, shares the

@@ -356,7 +356,7 @@
 
   // Owned manifests — each adds a resource beyond the pod controller, targeting
   // the workload's own pods by its stable selector. pdb caps voluntary
-  // disruption; hpa autoscales the Deployment on CPU/memory; networkPolicy
+  // disruption; hpa autoscales the Deployment or StatefulSet on CPU/memory; networkPolicy
   // firewalls the pods (rules passed through verbatim); serviceMonitor wires
   // Prometheus scraping; rbac mints a ServiceAccount + Role + RoleBinding and
   // runs the pod under it.
@@ -364,6 +364,9 @@
     config+:: { pdb: { minAvailable: minAvailable, maxUnavailable: maxUnavailable } },
   },
   hpa(minReplicas, maxReplicas, targetCPU=null, targetMemory=null):: {
+    // An object-level assert fires on any field access, so it catches a render
+    // through std.objectValues as well as through list().
+    assert std.member(['Deployment', 'StatefulSet'], self.controllerKind) : self.config.name + ': kurly.hpa scales a Deployment or a StatefulSet; this workload renders a ' + self.controllerKind + ', which has no replica count for an autoscaler to set',
     config+:: { hpa: { minReplicas: minReplicas, maxReplicas: maxReplicas, targetCPU: targetCPU, targetMemory: targetMemory } },
   },
   // networkPolicy is the low-level Kubernetes variant of the kurly.network axis:
@@ -386,6 +389,7 @@
     },
   },
   serviceMonitor(port='http', path='/metrics', interval=null):: {
+    assert std.objectHas(self, 'service') : self.config.name + ': kurly.serviceMonitor discovers its targets through a Service, and this workload renders none; compose kurly.podMonitor() to scrape its pods directly',
     config+:: { serviceMonitor: { port: port, path: path, interval: interval } },
   },
   // podMonitor scrapes the named CONTAINER port on every pod, for a workload

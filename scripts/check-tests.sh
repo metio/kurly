@@ -399,6 +399,7 @@ negative "serviceMonitor on a Job" "$K k.list(k.job('j', 'img:1') + k.serviceMon
 positive "serviceMonitor on a StatefulSet" "$K k.list(k.stateful('s', 'img:1') + k.port(80) + k.serviceMonitor())"
 positive "serviceMonitor on an http workload" "$K k.list(k.http('h', 'img:1') + k.serviceMonitor())"
 positive "podMonitor on a DaemonSet" "$K k.list(k.daemon('d', 'img:1') + k.port(9100) + k.podMonitor())"
+positive "production scrapes a worker through a PodMonitor" "$K k.list(k.production(k.worker('w', 'img:1'), serviceMonitor='http'))"
 
 # Dragonfly exits at startup when maxmemory is under 256MiB per io thread, so
 # the workload asserts the floor at render — the pod would otherwise CrashLoop

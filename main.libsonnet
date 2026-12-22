@@ -413,7 +413,14 @@ local itemsOf(value) =
           for key in (if std.isArray(wantedSpread) then wantedSpread else [wantedSpread])
         ])
       )
-      + (if serviceMonitor == null then {} else $.serviceMonitor(port=serviceMonitor))
+      // A workload with no Service is scraped through a PodMonitor on the
+      // container port of the same name, so one profile monitors a fleet
+      // without the caller knowing which kinds render a Service.
+      + (
+        if serviceMonitor == null then {}
+        else if std.objectHas(app, 'service') then $.serviceMonitor(port=serviceMonitor)
+        else $.podMonitor(port=serviceMonitor)
+      )
       + (if mesh == null then {} else $.mesh[mesh]())
       // `alerts` is the namespace the rules are scoped to — a rule left
       // unscoped matches this workload's name in every namespace, which is a

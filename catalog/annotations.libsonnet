@@ -273,12 +273,12 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       d.arg('minAvailable', d.T.any, example=1),
       d.arg('maxUnavailable', d.T.any),
     ]) + { kinds: ['http', 'worker', 'daemon', 'stateful'], group: 'reliability' },
-    hpa: d.fn('A HorizontalPodAutoscaler scaling the Deployment on CPU and/or memory utilization.', [
+    hpa: d.fn("A HorizontalPodAutoscaler scaling the workload's Deployment or StatefulSet on CPU and/or memory utilization.", [
       d.arg('minReplicas', d.T.int, required=true, example=2),
       d.arg('maxReplicas', d.T.int, required=true, example=10),
       d.arg('targetCPU', d.T.int, example=80),
       d.arg('targetMemory', d.T.int),
-    ]) + { kinds: deploymentKinds, group: 'reliability' },
+    ]) + { kinds: ['http', 'worker', 'stateful'], group: 'reliability' },
     networkPolicy: d.fn('The low-level Kubernetes variant of the kurly.network axis: a networking.k8s.io/v1 NetworkPolicy firewalling the pods, with ingress/egress rules and policyTypes passed through verbatim. For an allow-list in the neutral vocabulary (and the Calico/Cilium variants) reach for kurly.network.*; both feed the same slot and join the networkPolicy exclusion group.', [
       d.arg('ingress', d.T.array, default=[]),
       d.arg('egress', d.T.array, default=[]),
@@ -312,7 +312,7 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       d.arg('port', d.T.string, default='http'),
       d.arg('path', d.T.path, default='/metrics'),
       d.arg('interval', d.T.string),
-    ]) + { kinds: ['http'], group: 'observability' },
+    ]) + { kinds: ['http', 'stateful'], group: 'observability' },
     podMonitor: d.fn("A Prometheus-Operator PodMonitor scraping a named container port on the workload's pods, for a workload with no Service or a metrics port kept off it.", [
       d.arg('port', d.T.string, default='http'),
       d.arg('path', d.T.path, default='/metrics'),
@@ -13614,7 +13614,7 @@ local replicatedKinds = ['http', 'worker', 'stateful'];
       summary: "A cAdvisor agent (per-container resource usage and performance metrics, read off the node's cgroups and exported for Prometheus). A composable daemon workload. THE KUBELET ALREADY EMBEDS IT — every Kubernetes node exposes cAdvisor's metrics at /metrics/cadvisor, and a cluster scraping those needs nothing here; this stage is for a node whose kubelet metrics are off, a machine outside the cluster, or a deployment that wants cAdvisor's own UI and the detail the kubelet's endpoint trims. What it reads is the node's own state — the root filesystem, /sys, /var/run and, with diskNames, /dev/disk — all read-only, and no capability beyond that is asked for: the paths are the privilege. A container runtime's data directory is NOT mounted by default, because its path differs per runtime and distribution, so runtimeDataDir names it rather than guessing wrong and reporting nothing. diskNames is off by default because /dev/disk is populated by udev, and a node without it cannot start the pod at all. Serves the UI and /metrics on :8080.",
       category: 'observability',
       stages: {
-        agent: d.fn("The cAdvisor agent, one pod per node. runtimeDataDir mounts the container runtime data directory for image and layer sizes (/var/lib/docker, /var/lib/containerd, or wherever the distribution puts it). extraArgs is appended to cAdvisor's own flags. Compose kurly.serviceMonitor() to have Prometheus scrape it.", [
+        agent: d.fn("The cAdvisor agent, one pod per node. runtimeDataDir mounts the container runtime data directory for image and layer sizes (/var/lib/docker, /var/lib/containerd, or wherever the distribution puts it). extraArgs is appended to cAdvisor's own flags. Compose kurly.podMonitor() to have Prometheus scrape it.", [
           d.arg('name', d.T.string, default='cadvisor'),
           d.arg('image', d.T.string),
           d.arg('runtimeDataDir', d.T.string, example='/var/lib/containerd'),

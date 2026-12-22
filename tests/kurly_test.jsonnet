@@ -461,6 +461,16 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     std.member([m.kind for m in kurly.list(kurly.worker('w', 'img:1') + kurly.podMonitor()).items], 'PodMonitor'),
     true
   ),
+  production_scrapes_service_less_pods: std.assertEqual(
+    local kinds = [m.kind for m in kurly.list(kurly.production(kurly.worker('w', 'img:1') + kurly.port(9100), serviceMonitor='http')).items];
+    [std.member(kinds, 'PodMonitor'), std.member(kinds, 'ServiceMonitor')],
+    [true, false]
+  ),
+  production_scrapes_service: std.assertEqual(
+    local kinds = [m.kind for m in kurly.list(kurly.production(kurly.http('h', 'img:1'), serviceMonitor='http')).items];
+    [std.member(kinds, 'ServiceMonitor'), std.member(kinds, 'PodMonitor')],
+    [true, false]
+  ),
   owned_manifests_ride_along: std.assertEqual(
     std.length(kurly.list(shop + kurly.pdb(maxUnavailable=1) + kurly.serviceMonitor() + kurly.networkPolicy(policyTypes=['Ingress'])).items),
     6  // Deployment + Service + PDB + ServiceMonitor + NetworkPolicy + ServiceAccount

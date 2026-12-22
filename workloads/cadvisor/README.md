@@ -16,7 +16,7 @@ the node.
 local kurly = import 'github.com/metio/kurly/main.libsonnet';
 local cadvisor = import 'github.com/metio/kurly/workloads/cadvisor/agent.libsonnet';
 
-kurly.list(cadvisor(runtimeDataDir='/var/lib/containerd') + kurly.serviceMonitor())
+kurly.list(cadvisor(runtimeDataDir='/var/lib/containerd') + kurly.podMonitor())
 ```
 
 | Parameter | Default | Notes |

@@ -7,7 +7,7 @@
 // kurly.list:
 //
 //   local cadvisor = import 'github.com/metio/kurly/workloads/cadvisor/agent.libsonnet';
-//   kurly.list(cadvisor() + kurly.serviceMonitor())
+//   kurly.list(cadvisor() + kurly.podMonitor())
 //
 // Serves the UI and /metrics on :8080.
 //
