@@ -31,6 +31,7 @@ function(name, image)
     storeClaim:: null,
     storeClaims:: [],
 
+    controllerSelector:: self.statefulset.spec.selector.matchLabels,
     statefulset:
       local cfg = self.config;
       // Captured before the nested literals below, where `self` would rebind.

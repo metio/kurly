@@ -8,6 +8,7 @@ local k = import './k.libsonnet';
 function(name, image)
   base.core(name, image)
   + {
+    controllerSelector:: self.daemonset.spec.selector.matchLabels,
     daemonset:
       local cfg = self.config;
       local podSpec = self.podSecurity + self.podVolumes + self.podScheduling + self.podExtras;

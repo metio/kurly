@@ -329,6 +329,16 @@ local exclusionConflicts(exclusive) = [
   if std.length(std.set(exclusive[group])) > 1
 ];
 
+// The user labels that contradict a selector: one line per (source, key) whose
+// value differs from the one the selector matches on. A label repeating the
+// selector's own value is redundant and stays legal.
+local selectorOverrides(selected, sources) = [
+  source + ' ' + key + '=' + std.manifestJson(sources[source][key]) + ' (selected as ' + std.manifestJson(selected[key]) + ')'
+  for source in std.objectFields(sources)
+  for key in std.objectFields(selected)
+  if std.objectHas(sources[source], key) && sources[source][key] != selected[key]
+];
+
 {
   // Exposed so the StatefulSet path renders a store's PVC metadata by the same
   // rule as the Deployment path — the two drifted, and the annotations silently
@@ -364,6 +374,20 @@ local exclusionConflicts(exclusive) = [
     assert !(this.config.runAsNonRoot && this.config.runAsUser == 0) :
            'kurly: runAsUser 0 contradicts runAsNonRoot — the kubelet refuses the container before it starts. '
            + 'Run as a non-zero uid, or compose kurly.rootUser() (or kurly.security.baseline/privileged) to drop the non-root requirement.',
+
+    // A user label under a key the selectors match on, with a value other than
+    // the selector's, leaves the controller's immutable selector matching no pod
+    // of its own template (the apiserver rejects it), and leaves every Service,
+    // PodDisruptionBudget, NetworkPolicy and ServiceMonitor that selects by these
+    // labels selecting nothing. The selector is read back off the rendered
+    // controller rather than re-derived, so a key k8s-libsonnet adds (`name` on a
+    // Deployment or DaemonSet) is covered and a key no selector uses stays free.
+    controllerSelector:: {},
+    assert selectorOverrides(this.selectorLabels + this.controllerSelector, { labels: this.config.labels, podLabels: this.config.podLabels }) == [] :
+           "kurly: a user label rewrites a key the workload's selectors match on: "
+           + std.join('; ', selectorOverrides(this.selectorLabels + this.controllerSelector, { labels: this.config.labels, podLabels: this.config.podLabels }))
+           + ". The controller's immutable selector, and the Services, PodDisruptionBudget, NetworkPolicy and ServiceMonitor that select by these labels, would match no pod. "
+           + 'Rename the workload through its name argument, or drop the label.',
 
     config:: {
       name: name,
@@ -1143,6 +1167,7 @@ local exclusionConflicts(exclusive) = [
   // onto core by every Deployment-backed kind (http, worker).
   deployment:: {
     config+:: { replicas: 1 },
+    controllerSelector:: self.deployment.spec.selector.matchLabels,
 
     deployment:
       local cfg = self.config;

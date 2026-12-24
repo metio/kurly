@@ -94,7 +94,10 @@ For an exact feature, parameter, type, or default, prefer these over memory:
   deadlock on the volume, so a single-writer workload with a `kurly.store` should
   use the Recreate strategy and one replica.
 - **User labels never reach a selector.** `kurly.labels` adds to metadata and the
-  pod template only; the immutable `matchLabels` stay stable.
+  pod template only; the immutable `matchLabels` stay stable. A `kurly.labels` or
+  `kurly.podLabels` entry under a key the selectors match on
+  (`app.kubernetes.io/name` on every kind, and `name` on a Deployment or
+  DaemonSet) must carry the workload's own name, or the render fails.
 
 ## Starting from a published workload
 

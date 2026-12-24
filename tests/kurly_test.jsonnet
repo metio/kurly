@@ -424,6 +424,21 @@ local daemonContainerOf(app) = app.daemonset.spec.template.spec.containers[0];
     [a.deployment.spec.template.metadata.labels.tier, std.objectHas(a.deployment.spec.selector.matchLabels, 'tier')],
     ['db', false]
   ),
+  // A user label repeating a selector key's own value is redundant, not a
+  // contradiction: it renders, and the template still carries every selector pair.
+  selector_labels_redundant_ok: std.assertEqual(
+    local a = shop + kurly.labels({ 'app.kubernetes.io/name': 'shop', name: 'shop' }) + kurly.podLabels({ name: 'shop' });
+    local sel = a.deployment.spec.selector.matchLabels;
+    local tpl = a.deployment.spec.template.metadata.labels;
+    std.all([std.objectHas(tpl, key) && tpl[key] == sel[key] for key in std.objectFields(sel)]),
+    true
+  ),
+  // A StatefulSet's selector does not read `name`, so a `name` label is free there.
+  stateful_name_label_ok: std.assertEqual(
+    local a = kurly.stateful('db', 'ghcr.io/example/db:1.0.0') + kurly.labels({ name: 'team-db' });
+    [a.statefulset.metadata.labels.name, a.statefulset.spec.selector.matchLabels],
+    ['team-db', { 'app.kubernetes.io/name': 'db' }]
+  ),
   // podAnnotations land on the pod template only, not the workload metadata.
   pod_annotations_scoped: std.assertEqual(
     local a = shop + kurly.podAnnotations({ 'linkerd.io/inject': 'enabled' });
