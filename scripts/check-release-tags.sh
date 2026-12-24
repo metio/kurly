@@ -48,28 +48,33 @@ tag_at library-2026.11.1132209 2026-08-20
 tag_at nginx-proxy-manager-2026.9.1 2026-09-01
 tag_at calibre-web-2026.9.1 2026-09-01
 
-previous() { bash "$helper" previous "$@" 2>/dev/null; }
+# Under the flags the breto command runs it with.
+helper() { bash -euo pipefail "$helper" "$@"; }
+# The output and the exit status, for the cases where both are the contract.
+outcome() {
+  local out rc=0
+  out="$(helper "$@" 2>/dev/null)" || rc=$?
+  printf '%s|%s' "$rc" "$out"
+}
+previous() { helper previous "$@" 2>/dev/null; }
 
 expect "previous calibre" calibre-2026.8.14175551 "$(previous calibre)"
 expect "previous calibre excluding this run's version" calibre-2026.8.3004614 "$(previous calibre 2026.8.14175551)"
 expect "previous calibre-web orders by version, not commit date" calibre-web-2026.10.1 "$(previous calibre-web)"
 expect "previous calibre-web-automated" calibre-web-automated-2026.8.14175551 "$(previous calibre-web-automated)"
-expect "previous nginx (never released)" "" "$(previous nginx)"
-expect "previous pigallery (never released)" "" "$(previous pigallery)"
+expect "previous nginx (never released) exits 0 with no output" "0|" "$(outcome previous nginx)"
+expect "previous pigallery (never released) exits 0 with no output" "0|" "$(outcome previous pigallery)"
 expect "previous pigallery-2" pigallery-2-2026.8.14175551 "$(previous pigallery-2)"
 
-pattern="$(bash "$helper" pattern calibre 2>/dev/null)"
+pattern="$(helper pattern calibre 2>/dev/null)"
 expect "pattern calibre names exactly calibre's tags" \
   "calibre-2026.7.20180320 calibre-2026.8.14175551 calibre-2026.8.3004614" \
   "$(git tag --list | { grep -E -- "$pattern" || true; } | sort | paste -sd' ' -)"
 
 for bad in '' 'cal.ibre'; do
-  if bash "$helper" previous "$bad" >/dev/null 2>&1 && bash "$helper" pattern "$bad" >/dev/null 2>&1; then
-    echo "::error::release-tag accepted the unit name '${bad}'"
-    failed=1
-  else
-    echo "ok: release-tag refuses the unit name '${bad}'"
-  fi
+  for sub in previous pattern; do
+    expect "${sub} refuses the unit name '${bad}' with exit 2" "2|" "$(outcome "$sub" "$bad")"
+  done
 done
 
 # stamp-catalog end to end, against a stub registry.
@@ -92,6 +97,13 @@ expect "stamp (calibre-web released): calibre-web" 2026.12.1 "$(tagof calibre-we
 expect "stamp (calibre-web released): calibre-web-automated" 2026.8.14175551 "$(tagof calibre-web-automated)"
 expect "stamp (calibre-web released): nginx" none "$(tagof nginx)"
 expect "stamp (calibre-web released): library" 2026.12.1 "$(jq -r '.library.tag' .build/catalog.json)"
+
+# A released list larger than a pipe buffer, with the units asked about in front,
+# so that a membership test which stops reading at its match is still a match.
+stamp "library calibre-web $(seq -f 'filler-%05g' 1 6000 | paste -sd' ' -)"
+expect "stamp (long released list): calibre" 2026.8.14175551 "$(tagof calibre)"
+expect "stamp (long released list): calibre-web" 2026.12.1 "$(tagof calibre-web)"
+expect "stamp (long released list): library" 2026.12.1 "$(jq -r '.library.tag' .build/catalog.json)"
 
 stamp ''
 expect "stamp (nothing released): calibre" 2026.8.14175551 "$(tagof calibre)"

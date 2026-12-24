@@ -54,7 +54,7 @@ on:
 permissions:
   contents: read
 # Serialize release runs. A unit's release notes are scoped to the range since
-# its previous <unit>-* tag; two runs touching the same unit in quick
+# its previous <unit>-<calver> tag; two runs touching the same unit in quick
 # succession would race on creating that tag and produce overlapping notes.
 # Queueing (no cancel) lets the earlier run tag first.
 concurrency:

@@ -41,7 +41,10 @@ set -euo pipefail
 [ -f .build/catalog.json ] || gen-catalog >/dev/null
 
 : "${VERSION:?the release version this run publishes}"
-released="${RELEASED:-}"
+# One unit per line. The membership test reads this from a here-string, never
+# from a pipe: grep -q leaves at its first match, and under pipefail the writer's
+# SIGPIPE would turn that match into a miss.
+released="$(tr -s '[:space:]' '\n' <<<"${RELEASED:-}")"
 catalog=.build/catalog.json
 registry="${KURLY_REGISTRY:-ghcr.io/metio/kurly}"
 
@@ -52,7 +55,7 @@ registry="${KURLY_REGISTRY:-ghcr.io/metio/kurly}"
 . "$(dirname "${BASH_SOURCE[0]}")/release-tag.sh"
 tag_for() {
   local unit="$1" t
-  if tr -s "[:space:]" "\n" <<<"$released" | grep -qxF -- "$unit"; then printf "%s" "$VERSION"; return 0; fi
+  if grep -qxF -- "$unit" <<<"$released"; then printf "%s" "$VERSION"; return 0; fi
   t="$(release_tag_previous "$unit")"
   printf "%s" "${t#"${unit}"-}"
 }
