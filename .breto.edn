@@ -61,5 +61,7 @@
              :description "Run every generator for a new workload, in order"}
             "stamp-catalog" {:run ["bash" "-euo" "pipefail" "scripts/stamp-catalog.sh"]
              :description "Write the artifacts a catalogue describes into it"}
+            "release-tag" {:run ["bash" "-euo" "pipefail" "scripts/release-tag.sh"]
+             :description "The previous release tag of exactly one unit, and the regex naming its tags"}
             "verify" {:run ["bash" "-euo" "pipefail" "scripts/verify.sh"]
              :description "Run every gate locally"}}}

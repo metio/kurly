@@ -54,7 +54,7 @@ on:
 permissions:
   contents: read
 # Serialize release runs. A unit's release notes are scoped to the range since
-# its previous <unit>-* tag; two runs touching the same unit in quick
+# its previous <unit>-<calver> tag; two runs touching the same unit in quick
 # succession would race on creating that tag and produce overlapping notes.
 # Queueing (no cancel) lets the earlier run tag first.
 concurrency:
@@ -265,7 +265,13 @@ jobs:
           file: ./Containerfile
       - id: prev
         name: Find this unit's previous tag
-        run: echo "prev=$(git tag --list 'library-*' --sort=-creatordate | head -1)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ needs.discover.outputs.version }}
+        run: |
+          set -euo pipefail
+          prev="$(release-tag previous library "$VERSION")"
+          pattern="$(release-tag pattern library)"
+          { echo "prev=${prev}"; echo "pattern=${pattern}"; } >> "$GITHUB_OUTPUT"
       - id: notes
         name: Generate Release Notes
         uses: metio/ci/release-notes@4b2fc8164c0fe34e2fe37ec169161f72f868baf0 # 2026.11.1123354
@@ -275,10 +281,11 @@ jobs:
         with:
           version: library-${{ needs.discover.outputs.version }}
           previous: ${{ steps.prev.outputs.prev }}
-          # Path-scoped notes since this unit's last tag; tag-pattern keeps
-          # another unit's tag inside the range from splitting the notes.
+          # Path-scoped notes since this unit's last tag. Both bounds name this
+          # unit's tags exactly (<unit>-<calver>), because unit names are
+          # prefixes of each other.
           include-paths: '*.libsonnet lib Containerfile'
-          tag-pattern: ^library-
+          tag-pattern: ${{ steps.prev.outputs.pattern }}
       - name: Tag and publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -466,7 +473,13 @@ jobs:
           echo "oras pull yields library.json, byte-identical to what was published"
       - id: prev
         name: Find this unit's previous tag
-        run: echo "prev=$(git tag --list 'vocabularies-*' --sort=-creatordate | head -1)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ needs.discover.outputs.version }}
+        run: |
+          set -euo pipefail
+          prev="$(release-tag previous vocabularies "$VERSION")"
+          pattern="$(release-tag pattern vocabularies)"
+          { echo "prev=${prev}"; echo "pattern=${pattern}"; } >> "$GITHUB_OUTPUT"
       - id: notes
         name: Generate Release Notes
         uses: metio/ci/release-notes@4b2fc8164c0fe34e2fe37ec169161f72f868baf0 # 2026.11.1123354
@@ -476,10 +489,11 @@ jobs:
         with:
           version: vocabularies-${{ needs.discover.outputs.version }}
           previous: ${{ steps.prev.outputs.prev }}
-          # Path-scoped notes since this unit's last tag; tag-pattern keeps
-          # another unit's tag inside the range from splitting the notes.
+          # Path-scoped notes since this unit's last tag. Both bounds name this
+          # unit's tags exactly (<unit>-<calver>), because unit names are
+          # prefixes of each other.
           include-paths: catalog
-          tag-pattern: ^vocabularies-
+          tag-pattern: ${{ steps.prev.outputs.pattern }}
       - name: Tag and publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -162,7 +162,11 @@ jobs:
           }
       - id: prev
         name: Find this unit's previous tag
-        run: echo "prev=$(git tag --list "${WORKLOAD}-*" --sort=-creatordate | head -1)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          prev="$(release-tag previous "$WORKLOAD" "$VERSION")"
+          pattern="$(release-tag pattern "$WORKLOAD")"
+          { echo "prev=${prev}"; echo "pattern=${pattern}"; } >> "$GITHUB_OUTPUT"
       - id: notes
         name: Generate Release Notes
         uses: metio/ci/release-notes@4b2fc8164c0fe34e2fe37ec169161f72f868baf0 # 2026.11.1123354
@@ -172,10 +176,11 @@ jobs:
         with:
           version: ${{ inputs.workload }}-${{ inputs.version }}
           previous: ${{ steps.prev.outputs.prev }}
-          # Path-scoped notes since this unit's last tag; tag-pattern keeps
-          # another unit's tag inside the range from splitting the notes.
+          # Path-scoped notes since this unit's last tag. Both bounds name this
+          # unit's tags exactly (<unit>-<calver>), because unit names are
+          # prefixes of each other.
           include-paths: workloads/${{ inputs.workload }}/**
-          tag-pattern: ^${{ inputs.workload }}-
+          tag-pattern: ${{ steps.prev.outputs.pattern }}
       - name: Tag and publish the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
