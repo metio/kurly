@@ -120,10 +120,10 @@ function(
       }
     ),
     matrix: {
-      'access-token': '${MATRIX_ACCESS_TOKEN}',
-    } + (if homeserverUrl == null then {} else { 'homeserver-url': homeserverUrl })
-      + (if userId == null then {} else { 'user-id': userId })
-      + (if roomMapping == {} then {} else { 'room-mapping': roomMapping }),
+              'access-token': '${MATRIX_ACCESS_TOKEN}',
+            } + (if homeserverUrl == null then {} else { 'homeserver-url': homeserverUrl })
+            + (if userId == null then {} else { 'user-id': userId })
+            + (if roomMapping == {} then {} else { 'room-mapping': roomMapping }),
     templating: (if externalUrlMapping == {} then {} else { 'external-url-mapping': externalUrlMapping })
                 + (if generatorUrlMapping == {} then {} else { 'generator-url-mapping': generatorUrlMapping })
                 + (if computedValues == {} then {} else { 'computed-values': computedValues })

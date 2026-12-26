@@ -7,4 +7,8 @@
 
 set -euo pipefail
 
+# .build/catalog.json, which the generator imports, is a gitignored build
+# artifact, so a fresh clone has none.
+[ -f .build/catalog.json ] || gen-catalog >/dev/null
+
 exec env KURLY_README_CHECK=1 gen-readme

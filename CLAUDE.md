@@ -16,8 +16,9 @@ kurly is a Jsonnet library of Kubernetes workload recipes. You start from a base
 The toolchain and the dev-task commands are defined once in `.breto.edn`: CI installs the same file with the `breto` action, so local and CI runs resolve the same versions. After `eval "$(breto env)"`, every command below is on PATH; `breto run <command>` works without that.
 
 ```shell
-verify           # every gate, serially — the local pre-push check (what CI runs)
+verify           # check-catalog first, then every other gate in parallel — the local pre-push check (what CI runs)
 check-fmt        # jsonnetfmt --test across all sources
+check-gates      # verify.sh and verify.yml run the same check-* gates
 check-tests      # jb install + assertion suite + the requiresService/exclusion negative checks
 check-catalog    # regenerate the derived catalog data and fail on drift
 check-readme     # the generated README sections still match

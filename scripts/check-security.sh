@@ -204,10 +204,21 @@ done < "$workdir/controllers.tsv"
 echo "scanning $(printf '%s\n' "${!rep_b64[@]}" | wc -l) distinct posture(s) across $(wc -l < "$workdir/controllers.tsv") controller(s)"
 
 scan_one() { # <key> <manifest-b64> <member-count>
-  local key="$1" mb64="$2" n="$3" f score
-  f="$(mktemp)"; printf '%s' "$mb64" | base64 -d > "$f"
-  score="$(kubesec scan "$f" | jq -r '.[0].score')"
-  rm -f "$f"
+  # Relies on no shell option: the real scan calls it from an xargs `bash -c`
+  # child without -e or pipefail, so every failure is checked explicitly. The
+  # exit status alone cannot tell a low score from an error (both exit 2), and
+  # valid:false carries a score of 0 that is a parse failure, not a measurement,
+  # so only a single valid answer yields a score.
+  local key="$1" mb64="$2" n="$3" f errf out rc=0 score
+  f="$(mktemp)"; errf="$(mktemp)"; printf '%s' "$mb64" | base64 -d > "$f"
+  out="$(kubesec scan "$f" 2>"$errf")" || rc=$?
+  score="$(printf '%s' "$out" | jq -r 'if type == "array" and length == 1 and .[0].valid == true then .[0].score else empty end' 2>/dev/null || true)"
+  if ! [[ "$score" =~ ^-?[0-9]+$ ]]; then
+    echo "  FAIL ${key}: kubesec returned no score (exit ${rc}): $(printf '%s %s' "$out" "$(cat "$errf")" | head -c 200)" >&2
+    rm -f "$f" "$errf"
+    return 1
+  fi
+  rm -f "$f" "$errf"
   if [ "$score" -lt "$THRESHOLD" ]; then
     echo "  FAIL ${key} scored ${score} (< ${THRESHOLD}) — posture shared by ${n} controller(s)" >&2
     return 1
@@ -216,6 +227,41 @@ scan_one() { # <key> <manifest-b64> <member-count>
 }
 export -f scan_one
 export THRESHOLD
+
+# Prove the floor fails closed: kubesec answering without a valid score (an
+# empty array, a parse error, nothing at all) must FAIL, a negative score must be
+# read as a score, and a passing one must pass. Each case runs scan_one through
+# `bash -c`, the same shell options the xargs child below gives it.
+echo "== the kubesec floor fails without a score =="
+stubdir="$(mktemp -d)"
+trap 'rm -rf "$workdir" "$badpair" "$badsecret" "$badimage" "$stubdir"' EXIT
+cat > "$stubdir/kubesec" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' "${KUBESEC_STUB_OUT:-}"
+exit "${KUBESEC_STUB_RC:-0}"
+STUB
+chmod +x "$stubdir/kubesec"
+probe_b64="$(printf '{}' | base64 | tr -d '\n')"
+stub_scan() { # <stdout> <exit> — prints scan_one's stderr, returns its status
+  # Deliberate order: stderr goes to the captured stdout, stdout is discarded.
+  # shellcheck disable=SC2069
+  PATH="$stubdir:$PATH" KUBESEC_STUB_OUT="$1" KUBESEC_STUB_RC="$2" \
+    bash -c 'scan_one "$@"' _ probe "$probe_b64" 1 2>&1 >/dev/null
+}
+for c in '[]|0' 'Invalid input|1' '|1' '[{"valid":false,"score":0}]|2'; do
+  if stub_scan "${c%|*}" "${c##*|}" >/dev/null; then
+    echo "::error::kubesec floor: output '${c%|*}' (exit ${c##*|}) passed without a score" >&2
+    exit 1
+  fi
+done
+if err="$(stub_scan '[{"valid":true,"score":-31}]' 2)" || [[ "$err" != *"scored -31"* ]]; then
+  echo "::error::kubesec floor: a score of -31 was not judged as a score: ${err}" >&2
+  exit 1
+fi
+if ! err="$(stub_scan '[{"valid":true,"score":7}]' 0)"; then
+  echo "::error::kubesec floor: a score of 7 failed: ${err}" >&2
+  exit 1
+fi
 
 # Scan the representatives in parallel across cores. Each line is
 # <key><TAB><manifest-b64><TAB><count>; the child splits it and scans.
