@@ -1,1 +1,1 @@
-docker.io/privatebin/nginx-fpm-alpine:2.0.6@sha256:13290e2f04bfd98cf8fc7e8d216fb76b2b2d12373d4923b859cd41c2d984fde8
+docker.io/privatebin/nginx-fpm-alpine:2.1.1@sha256:a5be065b001c7c1c17d3fbc1dda69f4eb2563068f6ac58196f1d1115d442e0e2
