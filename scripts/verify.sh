@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The kurly Authors
 # SPDX-License-Identifier: 0BSD
 
-# Run every gate the PR pipeline runs, in one shot, for a local pre-push check.
+# Run every gate CI runs, in one shot, for a local pre-push check.
 # check-catalog runs first and alone, because it writes the catalogue
 # (.build/catalog.json and the catalog/*.gen.libsonnet files) that check-readme,
 # check-coverage and check-assembler read; the other gates then run concurrently
