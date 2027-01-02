@@ -155,12 +155,19 @@ local calicoManifest(name, np, selectorLabels, labels, requiredEgress) =
   };
 
 // --- Cilium CiliumNetworkPolicy (cilium.io/v2) ------------------------------
-// Cilium selects endpoints with matchLabels (like Kubernetes); a namespace is a
-// label on the endpoint (k8s:io.kubernetes.pod.namespace).
+// Cilium selects endpoints with matchLabels. A pod label is its bare key; the
+// namespace NAME is the endpoint label k8s:io.kubernetes.pod.namespace, and a
+// namespace LABEL is k8s:io.cilium.k8s.namespace.labels.<key>. A selector
+// carrying neither namespace key is confined to the policy's own namespace;
+// either one reaches the namespaces it names.
+local ciliumNamespaceLabel = 'k8s:io.cilium.k8s.namespace.labels.';
+
 local ciliumMatchLabels(peer) =
   (if isSet(get(peer, 'pods')) then peer.pods else {})
   + (if get(peer, 'namespace') != null then { 'k8s:io.kubernetes.pod.namespace': peer.namespace } else {})
-  + (if isSet(get(peer, 'namespaces')) then peer.namespaces else {});
+  + (if isSet(get(peer, 'namespaces'))
+     then { [ciliumNamespaceLabel + k]: peer.namespaces[k] for k in std.objectFields(peer.namespaces) }
+     else {});
 
 local ciliumPorts(peer) =
   local ports = portList(peer);
