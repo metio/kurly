@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The kurly Authors
 # SPDX-License-Identifier: 0BSD
 
-# verify.sh is the local stand-in for the PR gate, so it and verify.yml must run
+# verify.sh is the local stand-in for CI, so it and verify.yml must run
 # the same check-* gates: one only CI runs fails a pull request nobody could
 # reproduce, one only verify.sh runs guards nothing that merges. The ci-* gates
 # are bundled differently on each side (individually here, `ci-lint` in CI) and

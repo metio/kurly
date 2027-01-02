@@ -4,6 +4,11 @@
 # Every tool gate comes from .breto.edn, so CI and local shells resolve the same
 # tool versions.
 # Renovate maintains the lock; no job installs tools any other way.
+#
+# The jobs that render the library or the catalogue run only in the merge group,
+# so a change pays for them once, on the commit that reaches main. A pull request
+# runs fmt, lint and renovate; Verify accepts the skipped jobs, and `verify` runs
+# the same gates locally before a push.
 name: Verify
 on:
   merge_group:
@@ -43,6 +48,7 @@ jobs:
     # itself is gitignored and regenerated wherever it is needed.
     # The workload READMEs' deploy sections are generated from that same
     # catalogue, so their drift check runs here too.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,6 +64,7 @@ jobs:
       - if: ${{ !cancelled() && steps.gen-catalog.outcome == 'success' }}
         run: check-readme
   test:
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -72,6 +79,7 @@ jobs:
       # negative check — all in scripts/check-tests.sh.
       - run: check-tests
   assembler:
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -85,6 +93,7 @@ jobs:
       # snippet and JaaS wiring it hands a visitor actually parse.
       - run: check-assembler
   examples:
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -107,6 +116,7 @@ jobs:
   readme-examples:
     # Renders the deploy examples embedded in workload READMEs and validates
     # their manifests with kubeconform, so a stale README example fails here.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -125,6 +135,7 @@ jobs:
   coverage:
     # The catalog-driven battery: renders every feature/recipe/profile/kind
     # composition generated from the catalog and validates each with kubeconform.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -143,6 +154,7 @@ jobs:
   security:
     # Kubernetes static analysis over the rendered manifests: kurly's own
     # invariants as conftest/Rego, plus pluto (deprecated APIs) and kubesec.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
